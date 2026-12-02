@@ -1,11 +1,12 @@
 import type { Metadata } from "next";
-import { Plus_Jakarta_Sans, JetBrains_Mono, Noto_Nastaliq_Urdu } from "next/font/google";
+import type { Viewport } from "next";
+import { Poppins, JetBrains_Mono, Noto_Nastaliq_Urdu } from "next/font/google";
 import "./globals.css";
 
-const jakarta = Plus_Jakarta_Sans({
-  variable: "--font-jakarta",
+const poppins = Poppins({
+  variable: "--font-poppins",
   subsets: ["latin"],
-  weight: ["400", "500", "600", "700", "800"],
+  weight: ["400", "500", "600", "700"],
 });
 
 const jetbrains = JetBrains_Mono({
@@ -21,18 +22,24 @@ const urdu = Noto_Nastaliq_Urdu({
 });
 
 export const metadata: Metadata = {
-  title: "Solar AI — Pakistan Solar & NEPRA 2026 Audit Agent",
-  description:
-    "Rooftop solar, NEPRA 2026 net-billing, phone-sensor shading & tilt, appliance swap, and quote safety agent for Pakistan.",
+  title: "Suraj — Solar Audit",
+  description: "Find the right rooftop solar for your home in Pakistan.",
+};
+
+export const viewport: Viewport = {
+  themeColor: "#eceef1",
+  width: "device-width",
+  initialScale: 1,
+  viewportFit: "cover",
 };
 
 export default function RootLayout({ children }: LayoutProps<"/">) {
   return (
     <html
       lang="en"
-      className={`${jakarta.variable} ${jetbrains.variable} ${urdu.variable} h-full antialiased`}
+      className={`${poppins.variable} ${jetbrains.variable} ${urdu.variable} h-full antialiased`}
     >
-      <body className="min-h-full bg-[#FAF8F4] text-[#0F1E1A] font-sans selection:bg-amber-200 selection:text-[#0F1E1A]">
+      <body className="min-h-full bg-bg font-sans text-ink selection:bg-green/40">
         {children}
       </body>
     </html>
