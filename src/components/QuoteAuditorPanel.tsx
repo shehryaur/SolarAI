@@ -140,27 +140,22 @@ export function QuoteAuditorPanel({
   return (
     <div className="space-y-4">
       {/* Mode Switcher */}
-      <div className="rounded-2xl border border-[#E5E1D8] bg-white p-4 shadow-xs">
+      <div className="rounded-[24px] bg-card p-4">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div>
-            <h3 className="flex items-center gap-2 text-sm font-bold text-[#0F1E1A]">
-              <ShieldCheck className="h-4 w-4 text-amber-600" />
-              {lang === "ur"
-                ? "کوٹیشن، او ایل ایکس اور فیس بک مارکیٹ آڈیٹر"
-                : "Installer Quote, OLX & FB Marketplace Auditor"}
+            <h3 className="flex items-center gap-2 text-sm font-semibold text-ink">
+              <ShieldCheck className="h-4 w-4 text-green-deep" />
+              {lang === "ur" ? "کہاں سے؟" : "What are you checking?"}
             </h3>
-            <p className="text-xs text-zinc-500">
-              Checks DC SPD, polarized breakers, earthing, wire gauge, B-grade panel pricing, and deposit scams.
-            </p>
           </div>
         </div>
 
         <div className="mt-3 flex flex-wrap gap-2">
           {(
             [
-              ["installer_quote", "Installer Quote Check"],
-              ["fb_marketplace_paste", "FB Marketplace Paste / Screenshot"],
-              ["olx_lookup", "OLX Live Price Check"],
+              ["installer_quote", "Quote"],
+              ["fb_marketplace_paste", "Facebook ad"],
+              ["olx_lookup", "OLX prices"],
             ] as const
           ).map(([id, label]) => (
             <button
@@ -170,10 +165,10 @@ export function QuoteAuditorPanel({
                 setSourceMode(id);
                 setAiAuditResult(null);
               }}
-              className={`rounded-xl border px-3 py-1.5 text-xs font-semibold transition ${
+              className={`rounded-full border px-3.5 py-2 text-xs font-semibold transition ${
                 sourceMode === id
-                  ? "border-amber-600 bg-amber-50 text-amber-950"
-                  : "border-[#E5E1D8] bg-[#FAF8F4] text-zinc-700"
+                  ? "border-green bg-green text-ink"
+                  : "border-line bg-soft text-zinc-700"
               }`}
             >
               {label}
@@ -189,55 +184,42 @@ export function QuoteAuditorPanel({
                 type="text"
                 value={olxQuery}
                 onChange={(e) => setOlxQuery(e.target.value)}
-                placeholder="e.g. longi 585w panel, 6kw hybrid inverter, 5kwh lithium"
-                className="flex-1 rounded-xl border border-[#E5E1D8] bg-[#FAF8F4] px-3 py-2 text-xs"
+                placeholder="e.g. longi 585w panel"
+                className="flex-1 rounded-2xl border border-line bg-soft px-3 py-2 text-xs"
               />
               <button
                 type="button"
                 onClick={runOlxLookup}
                 disabled={olxLoading}
-                className="inline-flex items-center gap-1.5 rounded-xl bg-[#0F1E1A] px-4 py-2 text-xs font-bold text-white hover:bg-zinc-800 disabled:opacity-50"
+                className="inline-flex items-center gap-1.5 rounded-2xl bg-ink px-4 py-2 text-xs font-semibold text-white hover:bg-ink/90 disabled:opacity-50"
               >
                 <Search className="h-3.5 w-3.5" />
-                {olxLoading ? "Checking..." : "Search OLX"}
+                {olxLoading ? "…" : "Search"}
               </button>
             </div>
 
             {olxResult && (
-              <div className="space-y-2 rounded-xl border border-[#E5E1D8] bg-[#FAF8F4] p-3">
+              <div className="space-y-2 rounded-2xl border border-line bg-soft p-3">
                 <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
-                  <span className="font-bold text-[#0F1E1A]">
-                    {olxResult.live ? "Live OLX Listings Found" : "Snapshot Fallback Active"}
-                  </span>
-                  <span
-                    className={`rounded-full px-2 py-0.5 font-mono text-[11px] font-semibold ${
-                      olxResult.live
-                        ? "bg-emerald-100 text-emerald-800"
-                        : "bg-amber-100 text-amber-900"
-                    }`}
-                  >
-                    live: {String(olxResult.live)}
+                  <span className="font-semibold text-ink">
+                    {olxResult.live ? "Live on OLX" : "Saved prices"}
                   </span>
                 </div>
 
                 {olxResult.snapshot && (
-                  <div className="rounded-lg bg-white p-2.5 text-xs border border-[#E5E1D8]">
+                  <div className="rounded-lg bg-white p-2.5 text-xs border border-line">
                     <div className="font-semibold text-zinc-700">
-                      Verified 2026 Benchmark ({olxResult.snapshot.category}):
+                      Typical price
                     </div>
-                    <div className="mt-1 font-mono text-[#0F1E1A]">
-                      Low: Rs {olxResult.snapshot.lowPkr.toLocaleString()} · Typical: Rs{" "}
-                      {olxResult.snapshot.typicalPkr.toLocaleString()} · High: Rs{" "}
-                      {olxResult.snapshot.highPkr.toLocaleString()} ({olxResult.snapshot.unit})
+                    <div className="mt-1 tabular-nums text-ink">
+                      Rs {olxResult.snapshot.lowPkr.toLocaleString()}–{olxResult.snapshot.highPkr.toLocaleString()}{" "}
+                      <span className="text-muted">({olxResult.snapshot.unit})</span>
                     </div>
-                    {olxResult.snapshot.note && (
-                      <div className="mt-1 text-[11px] text-zinc-500">{olxResult.snapshot.note}</div>
-                    )}
                   </div>
                 )}
 
                 {olxResult.error && (
-                  <div className="text-[11px] text-amber-800">{olxResult.error}</div>
+                  <div className="text-[11px] text-green-deep">{olxResult.error}</div>
                 )}
 
                 {olxResult.listings.length > 0 && (
@@ -245,11 +227,11 @@ export function QuoteAuditorPanel({
                     {olxResult.listings.map((item, i) => (
                       <div
                         key={i}
-                        className="flex items-center justify-between rounded-lg bg-white px-3 py-2 text-xs border border-[#E5E1D8]"
+                        className="flex items-center justify-between rounded-lg bg-white px-3 py-2 text-xs border border-line"
                       >
                         <div>
-                          <div className="font-semibold text-[#0F1E1A]">{item.title}</div>
-                          <div className="font-mono text-[11px] text-zinc-500">
+                          <div className="font-semibold text-ink">{item.title}</div>
+                          <div className="tabular-nums text-[11px] text-muted">
                             {item.pricePkr ? `Rs ${item.pricePkr.toLocaleString()}` : "Price unlisted"}
                             {item.specValue ? ` · ${item.specValue}${item.specUnit}` : ""}
                           </div>
@@ -259,7 +241,7 @@ export function QuoteAuditorPanel({
                             href={item.url}
                             target="_blank"
                             rel="noopener noreferrer"
-                            className="inline-flex items-center gap-1 text-amber-700 hover:underline"
+                            className="inline-flex items-center gap-1 text-green-deep hover:underline"
                           >
                             OLX <ExternalLink className="h-3 w-3" />
                           </a>
@@ -282,9 +264,9 @@ export function QuoteAuditorPanel({
                   onQuoteTextChange(SAMPLE_RISKY_QUOTE);
                   setAiAuditResult(null);
                 }}
-                className="rounded-lg border border-amber-300 bg-amber-50 px-2.5 py-1 text-[11px] font-semibold text-amber-900 hover:bg-amber-100"
+                className="chip"
               >
-                Load Risky Sample Quote
+                Sample quote
               </button>
               <button
                 type="button"
@@ -293,9 +275,9 @@ export function QuoteAuditorPanel({
                   onQuoteTextChange(SAMPLE_FB_AD);
                   setAiAuditResult(null);
                 }}
-                className="rounded-lg border border-red-300 bg-red-50 px-2.5 py-1 text-[11px] font-semibold text-red-900 hover:bg-red-100"
+                className="chip"
               >
-                Load Suspicious FB Marketplace Ad
+                Sample ad
               </button>
             </div>
 
@@ -308,16 +290,16 @@ export function QuoteAuditorPanel({
               }}
               placeholder={
                 sourceMode === "fb_marketplace_paste"
-                  ? "Paste Facebook Marketplace solar ad text & price here (or upload screenshot below)..."
-                  : "Paste installer quote line items & total PKR (or upload quote photo/PDF screenshot below)..."
+                  ? "Paste the ad text…"
+                  : "Paste the quote…"
               }
-              className="w-full rounded-xl border border-[#E5E1D8] bg-[#FAF8F4] p-3 text-xs text-[#0F1E1A] focus:border-amber-600 focus:outline-none"
+              className="w-full rounded-2xl border border-line bg-soft p-3 text-xs text-ink focus:border-green focus:outline-none"
             />
 
             <div className="flex flex-wrap items-center justify-between gap-2">
-              <label className="inline-flex cursor-pointer items-center gap-1.5 rounded-xl border border-[#E5E1D8] bg-[#FAF8F4] px-3 py-2 text-xs font-semibold text-zinc-700 hover:bg-zinc-100">
+              <label className="inline-flex cursor-pointer items-center gap-1.5 rounded-2xl border border-line bg-soft px-3 py-2 text-xs font-semibold text-zinc-700 hover:bg-soft">
                 <Upload className="h-3.5 w-3.5" />
-                Upload Quote / FB Screenshot ({quoteImages.length}/3)
+                Photo ({quoteImages.length}/3)
                 <input
                   type="file"
                   accept="image/*"
@@ -332,10 +314,10 @@ export function QuoteAuditorPanel({
                   type="button"
                   onClick={runAiQuoteParse}
                   disabled={aiLoading}
-                  className="inline-flex items-center gap-1.5 rounded-xl bg-[#0F1E1A] px-3.5 py-2 text-xs font-bold text-white hover:bg-zinc-800 disabled:opacity-50"
+                  className="inline-flex items-center gap-1.5 rounded-2xl bg-ink px-3.5 py-2 text-xs font-semibold text-white hover:bg-ink/90 disabled:opacity-50"
                 >
-                  <Sparkles className="h-3.5 w-3.5 text-amber-400" />
-                  {aiLoading ? "Parsing via AI..." : "Deep AI Extract & Audit"}
+                  <Sparkles className="h-3.5 w-3.5 text-green" />
+                  {aiLoading ? "Reading…" : "Read with AI"}
                 </button>
               )}
             </div>
@@ -350,14 +332,14 @@ export function QuoteAuditorPanel({
                       width={64}
                       height={64}
                       unoptimized
-                      className="h-16 w-16 rounded-lg border border-[#E5E1D8] object-cover"
+                      className="h-16 w-16 rounded-lg border border-line object-cover"
                     />
                     <button
                       type="button"
                       onClick={() =>
                         onQuoteImagesChange(quoteImages.filter((x) => x.id !== img.id))
                       }
-                      className="absolute -right-1.5 -top-1.5 rounded-full bg-red-600 px-1.5 text-[10px] font-bold text-white"
+                      className="absolute -right-1.5 -top-1.5 rounded-full bg-red-600 px-1.5 text-[10px] font-semibold text-white"
                     >
                       ×
                     </button>
@@ -367,8 +349,8 @@ export function QuoteAuditorPanel({
             )}
 
             {aiError && (
-              <div className="rounded-xl bg-amber-50 p-2.5 text-xs text-amber-900">
-                AI screenshot parse skipped ({aiError}) — showing deterministic rule audit for pasted text.
+              <div className="rounded-2xl bg-amber-50 p-2.5 text-xs text-amber-900">
+                AI unavailable ({aiError}). Showing the basic check.
               </div>
             )}
           </div>
@@ -377,8 +359,8 @@ export function QuoteAuditorPanel({
 
       {/* Audit Verdict Display */}
       {activeAudit && sourceMode !== "olx_lookup" && (
-        <div className="rounded-2xl border border-[#E5E1D8] bg-white p-4 shadow-xs">
-          <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#E5E1D8] pb-3">
+        <div className="rounded-[24px] bg-card p-4">
+          <div className="flex flex-wrap items-center justify-between gap-2 border-b border-line pb-3">
             <div className="flex items-center gap-2">
               {activeAudit.audit.safetyScore >= 75 ? (
                 <ShieldCheck className="h-5 w-5 text-emerald-600" />
@@ -386,16 +368,16 @@ export function QuoteAuditorPanel({
                 <ShieldAlert className="h-5 w-5 text-red-600" />
               )}
               <div>
-                <div className="text-sm font-bold text-[#0F1E1A]">
-                  Safety Score: {activeAudit.audit.safetyScore}/100
+                <div className="text-sm font-semibold text-ink">
+                  Safety {activeAudit.audit.safetyScore}/100
                 </div>
-                <div className="font-mono text-xs text-zinc-500">
-                  Price Verdict: {activeAudit.audit.price.verdict.toUpperCase()}
+                <div className="tabular-nums text-xs text-muted">
+                  Price: {activeAudit.audit.price.verdict.replace(/_/g, " ")}
                   {activeAudit.audit.price.quotedPkr
                     ? ` · Quoted Rs ${activeAudit.audit.price.quotedPkr.toLocaleString()}`
                     : ""}
                   {activeAudit.audit.price.marketLowPkr && activeAudit.audit.price.marketHighPkr
-                    ? ` (Market Rs ${activeAudit.audit.price.marketLowPkr.toLocaleString()}–${activeAudit.audit.price.marketHighPkr.toLocaleString()})`
+                    ? ` · market Rs ${activeAudit.audit.price.marketLowPkr.toLocaleString()}–${activeAudit.audit.price.marketHighPkr.toLocaleString()}`
                     : ""}
                 </div>
               </div>
@@ -404,14 +386,14 @@ export function QuoteAuditorPanel({
 
           <div className="mt-3 space-y-2">
             {activeAudit.audit.findings.length === 0 ? (
-              <div className="rounded-xl bg-emerald-50 p-3 text-xs font-semibold text-emerald-900">
-                No major safety or pricing anomalies detected. Still verify under-glass panel serial barcodes before final payment.
+              <div className="rounded-2xl bg-emerald-50 p-3 text-xs font-semibold text-emerald-900">
+                Looks fine. Check panel serial numbers before paying.
               </div>
             ) : (
               activeAudit.audit.findings.map((f, idx) => (
                 <div
                   key={`${f.code}-${idx}`}
-                  className={`flex items-start gap-2 rounded-xl border p-3 text-xs ${
+                  className={`flex items-start gap-2 rounded-2xl border p-3 text-xs ${
                     f.severity === "critical"
                       ? "border-red-200 bg-red-50 text-red-950"
                       : f.severity === "warning"
@@ -421,10 +403,7 @@ export function QuoteAuditorPanel({
                 >
                   <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" />
                   <div>
-                    <div className="font-mono text-[10px] font-bold uppercase opacity-75">
-                      {f.code} · {f.severity}
-                    </div>
-                    <p className="mt-0.5 font-semibold">{f.message.en}</p>
+                    <p className="font-medium">{f.message.en}</p>
                     {lang === "ur" && f.message.ur && (
                       <p className="font-urdu mt-1 text-right">{f.message.ur}</p>
                     )}
