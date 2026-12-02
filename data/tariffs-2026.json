@@ -1,0 +1,103 @@
+{
+  "asOf": "2026-12-02",
+  "netBilling": {
+    "status": "verified",
+    "source": "docs/sources/SOURCES.md",
+    "naeppPkrPerKwh": 8.13,
+    "napppLegacyPkrPerKwh": 25.32,
+    "capacityCapMultipleOfSanctionedLoad": 1.0,
+    "requiresThreePhase": true,
+    "directDiscoApprovalMaxKw": 25,
+    "agreementYears": 5,
+    "refs": {
+      "netBilling": "S.R.O. 251(I)/2026 (9 Feb 2026)",
+      "grandfathering": "S.R.O. 547(I)/2026 (2 Apr 2026)",
+      "discoApproval": "S.R.O. 1330(I)/2026 (6 Aug 2026)",
+      "naepp": "NEPRA PPP forecast determination CY2026 (7 Jan 2026)"
+    }
+  },
+  "residential": {
+    "status": "verified",
+    "source": "NEPRA uniform domestic tariff, S.R.O. 279(I)/2026 (effective 12 Feb 2026) — add the PDF/URL to docs/sources/SOURCES.md",
+    "note": "Base rates Rs/kWh before taxes. surchargePkrPerKwh = financing-cost (FC) surcharge per unit. Lifeline (≤50 u: 3.95, 51–100 u: 7.74) is a separate category and is not modelled.",
+    "protectedMaxUnitsFor6Months": 200,
+    "protectedMaxSanctionedLoadKw": 5,
+    "touRequiredAtSanctionedLoadKw": 5,
+    "taxesAndSurcharges": {
+      "gstPct": 18,
+      "electricityDutyPct": 1.5,
+      "fpaPkrPerKwh": 0,
+      "fixedMonthlyPkr": 0,
+      "note": "FPA/QTA vary monthly and are set to 0 in the base case. GST and electricity duty are applied to energy + surcharges."
+    },
+    "categories": {
+      "residential_protected": {
+        "billing": "slab_marginal",
+        "surchargePkrPerKwh": 1.43,
+        "slabs": [
+          {
+            "upTo": 100,
+            "rate": 10.54
+          },
+          {
+            "upTo": 200,
+            "rate": 13.01
+          }
+        ]
+      },
+      "residential_unprotected": {
+        "billing": "slab_whole",
+        "surchargePkrPerKwh": 3.23,
+        "note": "No previous-slab benefit: all units billed at the rate of the slab the month's total falls in.",
+        "slabs": [
+          {
+            "upTo": 100,
+            "rate": 22.44
+          },
+          {
+            "upTo": 200,
+            "rate": 28.91
+          },
+          {
+            "upTo": 300,
+            "rate": 33.1
+          },
+          {
+            "upTo": 400,
+            "rate": 36.46
+          },
+          {
+            "upTo": 500,
+            "rate": 38.95
+          },
+          {
+            "upTo": 600,
+            "rate": 40.22
+          },
+          {
+            "upTo": 700,
+            "rate": 41.85
+          },
+          {
+            "upTo": null,
+            "rate": 47.2
+          }
+        ]
+      },
+      "residential_tou": {
+        "billing": "time_of_use",
+        "surchargePkrPerKwh": 3.23,
+        "peakRate": 46.85,
+        "offPeakRate": 34.53,
+        "peakHours": "evening peak window, DISCO-specific (typically 4 h)",
+        "defaultPeakShare": 0.2
+      },
+      "commercial": {
+        "billing": "flat",
+        "surchargePkrPerKwh": 0,
+        "rate": 60.0,
+        "note": "Rough placeholder; commercial is out of scope."
+      }
+    }
+  }
+}

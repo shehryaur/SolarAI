@@ -1,0 +1,32 @@
+{
+  "asOf": "2026-12-02",
+  "status": "estimate_pending_manual_check",
+  "note": "Watt ranges are typical Pakistani-market figures; vision model picks the category, watts come from here unless a nameplate is read. swapCostPkr = replacement unit price incl. fitting (estimate).",
+  "items": {
+    "ceiling_fan_old": { "en": "Ceiling fan (old copper/AC motor)", "ur": "پرانا چھت کا پنکھا", "wattsMin": 75, "watts": 90, "wattsMax": 110, "dutyCycle": 1.0, "swapTo": "ceiling_fan_inverter", "swapCostPkr": 16000 },
+    "ceiling_fan_inverter": { "en": "Ceiling fan (inverter/DC)", "ur": "انورٹر پنکھا", "wattsMin": 25, "watts": 32, "wattsMax": 45, "dutyCycle": 1.0 },
+    "pedestal_fan": { "en": "Pedestal fan", "ur": "اسٹینڈ والا پنکھا", "wattsMin": 50, "watts": 65, "wattsMax": 90, "dutyCycle": 1.0 },
+    "ac_1ton_non_inverter": { "en": "1-ton AC (non-inverter)", "ur": "1 ٹن اے سی (نان انورٹر)", "wattsMin": 1100, "watts": 1250, "wattsMax": 1500, "dutyCycle": 0.8, "swapTo": "ac_1ton_inverter", "swapCostPkr": 165000 },
+    "ac_1_5ton_non_inverter": { "en": "1.5-ton AC (non-inverter)", "ur": "1.5 ٹن اے سی (نان انورٹر)", "wattsMin": 1600, "watts": 1850, "wattsMax": 2200, "dutyCycle": 0.8, "swapTo": "ac_1_5ton_inverter", "swapCostPkr": 210000 },
+    "ac_1ton_inverter": { "en": "1-ton AC (inverter)", "ur": "1 ٹن انورٹر اے سی", "wattsMin": 400, "watts": 750, "wattsMax": 1100, "dutyCycle": 0.6 },
+    "ac_1_5ton_inverter": { "en": "1.5-ton AC (inverter)", "ur": "1.5 ٹن انورٹر اے سی", "wattsMin": 600, "watts": 1100, "wattsMax": 1600, "dutyCycle": 0.6 },
+    "refrigerator_old": { "en": "Refrigerator (old, non-inverter)", "ur": "پرانا فریج", "wattsMin": 150, "watts": 200, "wattsMax": 300, "dutyCycle": 0.45, "swapTo": "refrigerator_inverter", "swapCostPkr": 140000 },
+    "refrigerator_inverter": { "en": "Refrigerator (inverter)", "ur": "انورٹر فریج", "wattsMin": 60, "watts": 100, "wattsMax": 150, "dutyCycle": 0.45 },
+    "deep_freezer": { "en": "Deep freezer", "ur": "ڈیپ فریزر", "wattsMin": 150, "watts": 220, "wattsMax": 350, "dutyCycle": 0.5 },
+    "water_pump_1hp": { "en": "Water pump / motor (1 HP)", "ur": "پانی کی موٹر (1 ہارس پاور)", "wattsMin": 750, "watts": 900, "wattsMax": 1100, "dutyCycle": 1.0 },
+    "water_pump_0_5hp": { "en": "Water pump / motor (0.5 HP)", "ur": "پانی کی موٹر (آدھا ہارس پاور)", "wattsMin": 370, "watts": 450, "wattsMax": 600, "dutyCycle": 1.0 },
+    "led_bulb": { "en": "LED bulb", "ur": "ایل ای ڈی بلب", "wattsMin": 5, "watts": 12, "wattsMax": 20, "dutyCycle": 1.0 },
+    "tube_light": { "en": "Tube light (old fluorescent)", "ur": "ٹیوب لائٹ", "wattsMin": 36, "watts": 45, "wattsMax": 55, "dutyCycle": 1.0, "swapTo": "led_bulb", "swapCostPkr": 900 },
+    "energy_saver": { "en": "Energy saver (CFL)", "ur": "انرجی سیور", "wattsMin": 18, "watts": 25, "wattsMax": 45, "dutyCycle": 1.0, "swapTo": "led_bulb", "swapCostPkr": 600 },
+    "iron": { "en": "Electric iron", "ur": "استری", "wattsMin": 1000, "watts": 1100, "wattsMax": 1500, "dutyCycle": 0.5 },
+    "washing_machine": { "en": "Washing machine", "ur": "واشنگ مشین", "wattsMin": 300, "watts": 450, "wattsMax": 700, "dutyCycle": 0.6 },
+    "microwave": { "en": "Microwave oven", "ur": "مائیکرو ویو", "wattsMin": 900, "watts": 1100, "wattsMax": 1400, "dutyCycle": 1.0 },
+    "water_dispenser": { "en": "Water dispenser", "ur": "واٹر ڈسپنسر", "wattsMin": 300, "watts": 500, "wattsMax": 600, "dutyCycle": 0.3 },
+    "led_tv": { "en": "LED TV", "ur": "ایل ای ڈی ٹی وی", "wattsMin": 40, "watts": 80, "wattsMax": 150, "dutyCycle": 1.0 },
+    "computer_laptop": { "en": "Laptop", "ur": "لیپ ٹاپ", "wattsMin": 30, "watts": 60, "wattsMax": 120, "dutyCycle": 1.0 },
+    "computer_desktop": { "en": "Desktop PC", "ur": "ڈیسک ٹاپ کمپیوٹر", "wattsMin": 150, "watts": 250, "wattsMax": 500, "dutyCycle": 1.0 },
+    "electric_geyser": { "en": "Electric geyser", "ur": "بجلی کا گیزر", "wattsMin": 1500, "watts": 2000, "wattsMax": 3000, "dutyCycle": 0.5 },
+    "ups_charging": { "en": "UPS (battery charging)", "ur": "یو پی ایس", "wattsMin": 100, "watts": 200, "wattsMax": 400, "dutyCycle": 0.5 },
+    "other": { "en": "Other appliance", "ur": "دیگر", "wattsMin": 10, "watts": 100, "wattsMax": 3000, "dutyCycle": 1.0 }
+  }
+}

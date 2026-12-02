@@ -1,0 +1,173 @@
+{
+  "asOf": "2026-12-02",
+  "status": "verified",
+  "currency": "PKR",
+  "sources": [
+    {
+      "name": "PakistanSolarPrices / SolarCitizen (N-Type Bifacial & Inverters)",
+      "url": "https://pakistansolarprices.com",
+      "checkedAt": "2026-12-02"
+    },
+    {
+      "name": "W11Stop / CNC Electric PK (DC Breakers, SPDs, Lithium)",
+      "url": "https://cncelectric.pk",
+      "checkedAt": "2026-12-02"
+    },
+    {
+      "name": "GFC Fans / Khurshid Fans / PriceOye (30W BLDC Fans & Inverter ACs)",
+      "url": "https://gfcfans.com",
+      "checkedAt": "2026-12-02"
+    },
+    {
+      "name": "Master Electronics / Exide / OLX Pakistan (Tubular Batteries & Generators)",
+      "url": "https://www.olx.com.pk",
+      "checkedAt": "2026-12-02"
+    }
+  ],
+  "items": [
+    {
+      "category": "panel_new_tier1",
+      "unit": "per_watt",
+      "lowPkr": 38,
+      "typicalPkr": 42,
+      "highPkr": 46,
+      "note": "LONGi Hi-MO 7/X10, Jinko Tiger Neo, Canadian Solar N-type bifacial A-grade (incl. 10% GST)"
+    },
+    {
+      "category": "panel_used_or_bgrade",
+      "unit": "per_watt",
+      "lowPkr": 20,
+      "typicalPkr": 28,
+      "highPkr": 36,
+      "note": "B-grade/non-documented stock (~Rs 35-37/W) or used panels; < panel_new_tier1.lowPkr * 0.7 (Rs 26.6/W) flags likely B-grade/used"
+    },
+    {
+      "category": "inverter_on_grid",
+      "unit": "per_kw",
+      "lowPkr": 14500,
+      "typicalPkr": 21000,
+      "highPkr": 32000,
+      "note": "3-phase 10kW on-grid (Livoltek/Chint/Solis/Growatt/GoodWe/Huawei)"
+    },
+    {
+      "category": "inverter_hybrid",
+      "unit": "per_kw",
+      "lowPkr": 22000,
+      "typicalPkr": 34000,
+      "highPkr": 50000,
+      "note": "6kW-10kW hybrid (SolarMax/Fronus IP21 low end to GoodWe/Solis/Nitrox IP65-IP66)"
+    },
+    {
+      "category": "battery_lithium",
+      "unit": "per_kwh",
+      "lowPkr": 35000,
+      "typicalPkr": 47000,
+      "highPkr": 68000,
+      "note": "51.2V 100Ah (5.12kWh) LiFePO4 (Fronus/Dyness/Itel/Pylontech/Inverex)"
+    },
+    {
+      "category": "battery_tubular",
+      "unit": "per_kwh",
+      "lowPkr": 17000,
+      "typicalPkr": 22000,
+      "highPkr": 28000,
+      "note": "Phoenix TX-1800/TX-2500 & Exide TR-1800/TR-2500 (~50% usable DoD)"
+    },
+    {
+      "category": "structure_standard",
+      "unit": "per_watt",
+      "lowPkr": 4,
+      "typicalPkr": 6,
+      "highPkr": 10,
+      "note": "Standard 14-16G GI L2 stand (Rs 3,500-4,500/2 panels) up to anodized aluminium L2"
+    },
+    {
+      "category": "structure_elevated",
+      "unit": "per_watt",
+      "lowPkr": 14,
+      "typicalPkr": 17,
+      "highPkr": 22,
+      "note": "Custom I-beam/H-beam elevated girder structure; < Rs 15/W risks thin steel gauge"
+    },
+    {
+      "category": "dc_cable_6mm",
+      "unit": "per_metre",
+      "lowPkr": 220,
+      "typicalPkr": 280,
+      "highPkr": 400,
+      "note": "TUV XLPO UV-resistant 6mm2 tinned copper; < Rs 200/m risks copper-clad aluminium"
+    },
+    {
+      "category": "dc_cable_4mm",
+      "unit": "per_metre",
+      "lowPkr": 150,
+      "typicalPkr": 210,
+      "highPkr": 270,
+      "note": "TUV XLPO 4mm2 tinned copper DC solar cable"
+    },
+    {
+      "category": "dc_breaker",
+      "unit": "per_unit",
+      "lowPkr": 850,
+      "typicalPkr": 1500,
+      "highPkr": 3200,
+      "note": "Polarized 2P 1000V DC MCB (CNC/Tomzn/Schneider); battery MCCB higher"
+    },
+    {
+      "category": "spd_dc",
+      "unit": "per_unit",
+      "lowPkr": 1500,
+      "typicalPkr": 3000,
+      "highPkr": 6000,
+      "note": "2P 1000V Type 2 DC SPD (CNC/Tomzn/Mora); mandatory for surge & DISCO safety"
+    },
+    {
+      "category": "earthing_kit",
+      "unit": "per_job",
+      "lowPkr": 12000,
+      "typicalPkr": 18000,
+      "highPkr": 30000,
+      "note": "Copper earthing rod + bore + chemical + grounding wire (<5 Ohm target)"
+    },
+    {
+      "category": "installation_labour",
+      "unit": "per_watt",
+      "lowPkr": 3,
+      "typicalPkr": 6,
+      "highPkr": 10,
+      "note": "Approx Rs 1,500/panel standard L2 up to custom elevated fabrication"
+    },
+    {
+      "category": "net_billing_application",
+      "unit": "per_job",
+      "lowPkr": 35000,
+      "typicalPkr": 65000,
+      "highPkr": 110000,
+      "note": "DISCO green meter + file processing (excludes major 3-phase transformer upgrades)"
+    },
+    {
+      "category": "inverter_fan",
+      "unit": "per_unit",
+      "lowPkr": 10500,
+      "typicalPkr": 13000,
+      "highPkr": 17000,
+      "note": "30W BLDC pure-copper ceiling fan (GFC Ravi/Iconic/Perfect Plus, Khurshid Majesty/Astro)"
+    },
+    {
+      "category": "inverter_ac_1_5ton",
+      "unit": "per_unit",
+      "lowPkr": 125000,
+      "typicalPkr": 165000,
+      "highPkr": 225000,
+      "note": "1.5-ton DC inverter split AC (Dawlance/TCL/Haier/Kenwood/Gree T3)"
+    },
+    {
+      "category": "generator_petrol_5kva",
+      "unit": "per_unit",
+      "lowPkr": 180000,
+      "typicalPkr": 245000,
+      "highPkr": 375000,
+      "note": "New 5kVA petrol generator (Angel/Total/Jasco to Hyundai/Honda)"
+    }
+  ]
+}
