@@ -98,37 +98,33 @@ export function SunPathVisualizer({
   };
 
   return (
-    <div className="rounded-2xl border border-[#E5E1D8] bg-white p-4 shadow-xs">
+    <div className="rounded-[24px] bg-card p-4">
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div>
-          <h3 className="flex items-center gap-2 text-sm font-bold text-[#0F1E1A]">
-            <Sun className="h-4 w-4 text-amber-600" />
-            {lang === "ur" ? "سورج اور سایہ سمولیٹر (SunCalc)" : "Sun-Path & Obstacle Shadow Simulator"}
+          <h3 className="flex items-center gap-2 text-sm font-semibold text-ink">
+            <Sun className="h-4 w-4 text-green-deep" />
+            {lang === "ur" ? "سورج اور سایہ" : "Sun & shade"}
           </h3>
-          <p className="text-xs text-zinc-500">
-            Frame height <span className="font-mono font-semibold">{structureHeightM.toFixed(1)}m</span>{" "}
-            vs {obstacles.length} obstacle{obstacles.length === 1 ? "" : "s"}
-          </p>
         </div>
 
         <div className="flex items-center gap-2">
           <span
-            className={`rounded-full px-2.5 py-1 font-mono text-xs font-semibold ${
+            className={`rounded-full px-2.5 py-1 tabular-nums text-xs font-semibold ${
               shading.annualLossPct > 12
                 ? "bg-red-50 text-red-700"
                 : shading.annualLossPct > 4
-                  ? "bg-amber-50 text-amber-800"
+                  ? "bg-amber-50 text-green-deep"
                   : "bg-emerald-50 text-emerald-700"
             }`}
           >
-            Annual Loss: {shading.annualLossPct}% (Worst-case {shading.annualLossPctHigh}%)
+            {shading.annualLossPctHigh > 0 ? `−${shading.annualLossPct}% / yr (up to ${shading.annualLossPctHigh}%)` : "No shade loss"}
           </span>
         </div>
       </div>
 
-      <div className="mt-3 grid gap-4 md:grid-cols-[230px_1fr]">
+      <div className="mt-3 grid gap-4">
         {/* Polar Sun Sky Dome */}
-        <div className="flex flex-col items-center rounded-xl bg-[#FAF8F4] p-2">
+        <div className="flex flex-col items-center rounded-2xl bg-soft p-2">
           <svg viewBox="0 0 220 220" className="h-52 w-52 select-none">
             <circle cx={cx} cy={cy} r={maxR} fill="#FFFDF9" stroke="#E5E1D8" strokeWidth="1.5" />
             <circle cx={cx} cy={cy} r={maxR * 0.66} fill="none" stroke="#E5E1D8" strokeDasharray="3 3" />
@@ -136,16 +132,16 @@ export function SunPathVisualizer({
             <line x1={cx} y1={cy - maxR} x2={cx} y2={cy + maxR} stroke="#EFECE4" />
             <line x1={cx - maxR} y1={cy} x2={cx + maxR} y2={cy} stroke="#EFECE4" />
 
-            <text x={cx} y={14} textAnchor="middle" className="fill-zinc-500 text-[10px] font-bold">
+            <text x={cx} y={14} textAnchor="middle" className="fill-zinc-500 text-[10px] font-semibold">
               N
             </text>
-            <text x={208} y={cy + 3} textAnchor="middle" className="fill-zinc-500 text-[10px] font-bold">
+            <text x={208} y={cy + 3} textAnchor="middle" className="fill-zinc-500 text-[10px] font-semibold">
               E
             </text>
-            <text x={cx} y={214} textAnchor="middle" className="fill-amber-700 text-[10px] font-bold">
+            <text x={cx} y={214} textAnchor="middle" className="fill-amber-700 text-[10px] font-semibold">
               S
             </text>
-            <text x={12} y={cy + 3} textAnchor="middle" className="fill-zinc-500 text-[10px] font-bold">
+            <text x={12} y={cy + 3} textAnchor="middle" className="fill-zinc-500 text-[10px] font-semibold">
               W
             </text>
 
@@ -236,15 +232,15 @@ export function SunPathVisualizer({
               })()}
           </svg>
 
-          <div className="mt-1 flex items-center gap-3 text-[11px] text-zinc-600">
+          <div className="mt-1 flex items-center gap-3 text-[11px] text-muted">
             <span className="flex items-center gap-1">
               <span className="inline-block h-2.5 w-2.5 rounded-full bg-amber-500" /> Sun
             </span>
             <span className="flex items-center gap-1">
-              <span className="inline-block h-2.5 w-2.5 rounded-sm bg-red-400/60" /> Shade cone
+              <span className="inline-block h-2.5 w-2.5 rounded-sm bg-red-400/60" /> Shade
             </span>
             <span className="flex items-center gap-1">
-              <span className="inline-block h-0.5 w-3 bg-emerald-600" /> Array
+              <span className="inline-block h-0.5 w-3 bg-emerald-600" /> Panels
             </span>
           </div>
         </div>
@@ -253,12 +249,12 @@ export function SunPathVisualizer({
         <div className="flex flex-col justify-between gap-3">
           <div>
             <div className="flex items-center justify-between text-xs font-semibold text-zinc-700">
-              <span>Month ({MONTH_NAMES[monthIdx]})</span>
-              <span className="font-mono">
-                Month Shade Loss: {shading.monthlyLossPct[monthIdx]}%
+              <span>{MONTH_NAMES[monthIdx]}</span>
+              <span className="tabular-nums">
+                {shading.monthlyLossPct[monthIdx] > 0 ? `−${shading.monthlyLossPct[monthIdx]}%` : ""}
               </span>
             </div>
-            <div className="mt-1.5 grid grid-cols-6 gap-1 sm:grid-cols-12">
+            <div className="mt-1.5 grid grid-cols-6 gap-1">
               {MONTH_NAMES.map((m, idx) => {
                 const loss = shading.monthlyLossPct[idx] ?? 0;
                 const active = idx === monthIdx;
@@ -269,14 +265,14 @@ export function SunPathVisualizer({
                     onClick={() => setMonthIdx(idx)}
                     className={`rounded-lg border px-1 py-1 text-center text-[11px] font-semibold transition ${
                       active
-                        ? "border-amber-600 bg-amber-50 text-amber-900"
-                        : "border-[#E5E1D8] bg-white text-zinc-600 hover:bg-zinc-50"
+                        ? "border-green bg-green text-ink"
+                        : "border-line bg-white text-muted hover:bg-soft"
                     }`}
                   >
                     <div>{m}</div>
                     <div
-                      className={`font-mono text-[10px] ${
-                        loss > 10 ? "text-red-600" : loss > 0 ? "text-amber-700" : "text-emerald-700"
+                      className={`tabular-nums text-[10px] ${
+                        loss > 10 ? "text-red-600" : loss > 0 ? "text-green-deep" : "text-emerald-700"
                       }`}
                     >
                       {loss}%
@@ -287,24 +283,22 @@ export function SunPathVisualizer({
             </div>
           </div>
 
-          <div className="rounded-xl border border-[#E5E1D8] bg-[#FAF8F4] p-3">
+          <div className="rounded-2xl border border-line bg-soft p-3">
             <div className="flex items-center justify-between gap-2">
               <button
                 type="button"
                 onClick={() => setPlaying((p) => !p)}
-                className="inline-flex items-center gap-1.5 rounded-lg bg-[#0F1E1A] px-2.5 py-1.5 text-xs font-semibold text-white hover:bg-zinc-800"
+                className="inline-flex items-center gap-1.5 rounded-lg bg-ink px-2.5 py-1.5 text-xs font-semibold text-white hover:bg-ink/90"
               >
                 {playing ? <Pause className="h-3.5 w-3.5" /> : <Play className="h-3.5 w-3.5" />}
-                {playing ? "Pause" : "Animate Day"}
+                {playing ? "Pause" : "Play day"}
               </button>
-              <div className="font-mono text-xs font-semibold text-[#0F1E1A]">
-                {formatHour(selectedHour)} PKT
+              <div className="tabular-nums text-xs font-semibold text-ink">
+                {formatHour(selectedHour)}
                 {activeSample ? (
-                  <span className="ml-2 text-zinc-500">
-                    Az {activeSample.sunAzimuthDeg}° · Alt {activeSample.sunAltitudeDeg}°
-                  </span>
+                  <span className="ml-2 text-muted">{activeSample.sunAltitudeDeg}° up</span>
                 ) : (
-                  <span className="ml-2 text-zinc-500">Below horizon</span>
+ null
                 )}
               </div>
             </div>
@@ -319,20 +313,17 @@ export function SunPathVisualizer({
                 setPlaying(false);
                 setSelectedHour(Number(e.target.value));
               }}
-              className="mt-2.5 w-full accent-amber-600"
+              className="mt-2.5 w-full"
             />
 
             {activeSample?.shaded ? (
               <div className="mt-2 flex items-center gap-1.5 text-xs font-semibold text-red-700">
                 <AlertTriangle className="h-3.5 w-3.5 shrink-0" />
-                Shaded at {formatHour(selectedHour)} by &ldquo;{activeSample.blockedByLabel}&rdquo;.
-                Raise L2/girder frame height or move array away from obstacle.
+                Shaded by {activeSample.blockedByLabel}
               </div>
             ) : (
               <div className="mt-2 text-xs text-emerald-800">
-                {activeSample
-                  ? `Clear direct sun at ${formatHour(selectedHour)} PKT.`
-                  : "Sun below horizon at this hour."}
+                {activeSample ? "Full sun" : "Sun is down"}
               </div>
             )}
           </div>
