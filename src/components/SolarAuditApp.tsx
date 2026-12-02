@@ -1,18 +1,21 @@
 "use client";
 
 import Image from "next/image";
-import { useCallback, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import {
+  ArrowLeft,
+  ArrowRight,
   Camera,
-  FileSpreadsheet,
+  FileText,
   KeyRound,
-  Languages,
-  Play,
-  ShieldCheck,
-  Sparkles,
-  Sun,
+  LocateFixed,
+  Minus,
+  Plus,
+  Refrigerator,
+  RotateCcw,
+  Ruler,
+  X,
   Zap,
-  AlertCircle,
 } from "lucide-react";
 import {
   AgentEvent,
@@ -28,731 +31,633 @@ import {
   type Obstacle,
   type RoofType,
 } from "@/contracts";
+import { recommendedPanelTiltDeg } from "@/sensors/sunAlign";
 import { ByokSettingsModal } from "./ByokSettingsModal";
 import { RoofAndWelderPanel } from "./RoofAndWelderPanel";
 import { QuoteAuditorPanel } from "./QuoteAuditorPanel";
-import { AgentTracePanel } from "./AgentTracePanel";
+import { AgentRun } from "./AgentRun";
 import { ReportView } from "./ReportView";
 import { compressImageFile, type ClientImageAttachment } from "./imageUtils";
+import { BillArt, GeneratorArt, HouseArt, OutageArt, StreetArt, Wordmark, type ShadeLevel } from "./ui/Art";
+import { ArcGauge, Dots, Progress, Sheet, Tile, t } from "./ui/kit";
 
-type StepTab = "bill" | "roof" | "quote" | "report";
-
-const DEFAULT_DEMO_OBSTACLES: Obstacle[] = [
-  {
-    id: "demo-parapet",
-    label: "South RCC Parapet Wall",
-    azimuthDeg: 185,
-    widthDeg: 70,
-    distanceM: 3.2,
-    heightM: 1.35,
-    heightRangeM: [1.15, 1.6],
-    measurement: { method: "dual_angle", eyeHeightM: 1.55, angleToBaseDeg: 25, angleToTopDeg: -4 },
-  },
-  {
-    id: "demo-neighbour",
-    label: "Neighbour 2nd-floor stair tower (SW)",
-    azimuthDeg: 225,
-    widthDeg: 35,
-    distanceM: 7.5,
-    heightM: 4.8,
-    heightRangeM: [4.1, 5.6],
-    measurement: { method: "dual_angle", eyeHeightM: 1.55, angleToBaseDeg: 12, angleToTopDeg: 23 },
-  },
+const CITIES = [
+  { name: "Islamabad", ur: "اسلام آباد", lat: 33.6844, lng: 73.0479 },
+  { name: "Lahore", ur: "لاہور", lat: 31.5204, lng: 74.3587 },
+  { name: "Karachi", ur: "کراچی", lat: 24.8607, lng: 67.0011 },
+  { name: "Multan", ur: "ملتان", lat: 30.1575, lng: 71.5249 },
+  { name: "Peshawar", ur: "پشاور", lat: 34.0151, lng: 71.5249 },
+  { name: "Quetta", ur: "کوئٹہ", lat: 30.1798, lng: 66.975 },
 ];
 
-const DEMO_QUOTE_TEXT = `10x Longi 585W N-Type Bifacial Panels - Rs 245,000
-1x 6kW Hybrid Inverter (IP65) - Rs 215,000
-Elevated L2 GI Stand + Labour - Rs 95,000
-DC Cable 4mm 40m - Rs 14,000
-Total: Rs 569,000`;
+const STEPS = ["welcome", "bill", "city", "outage", "backup", "roof", "extras", "run"] as const;
+type Step = (typeof STEPS)[number];
+const QUESTION_STEPS = STEPS.length - 2; // bill..extras
+
+type Backup = "none" | "own" | "buying";
 
 export function SolarAuditApp() {
   const [lang, setLang] = useState<Language>("en");
-  const [activeTab, setActiveTab] = useState<StepTab>("bill");
+  const [step, setStep] = useState<Step>("welcome");
   const [byokOpen, setByokOpen] = useState(false);
   const [provider, setProvider] = useState<AiProvider>("gemini");
   const [apiKey, setApiKey] = useState("");
+  const [sheet, setSheet] = useState<null | "roof" | "quote">(null);
 
-  // Step 1: Bill & Appliances
+  // Inputs
   const [demoProfile, setDemoProfile] = useState<string | undefined>(undefined);
   const [billImages, setBillImages] = useState<ClientImageAttachment[]>([]);
   const [applianceImages, setApplianceImages] = useState<ClientImageAttachment[]>([]);
-  const [loadSheddingHours, setLoadSheddingHours] = useState<number | undefined>(undefined);
-  const [hasGenerator, setHasGenerator] = useState(false);
-  const [genKva, setGenKva] = useState(5);
-  const [genFuel, setGenFuel] = useState<FuelType>("petrol");
-  const [genOwned, setGenOwned] = useState(true);
-  const [notes, setNotes] = useState<string>("");
-
-  // Step 2: Roof, GPS, Obstacles & Welder
   const [location, setLocation] = useState<GeoPoint | undefined>(undefined);
   const [city, setCity] = useState<string | undefined>(undefined);
+  const [gpsState, setGpsState] = useState<"idle" | "busy" | "ok" | "fail">("idle");
+  const [loadShedding, setLoadShedding] = useState<number | undefined>(undefined);
+  const [backup, setBackup] = useState<Backup | undefined>(undefined);
+  const [genKva, setGenKva] = useState(5);
+  const [genFuel, setGenFuel] = useState<FuelType>("petrol");
+  const [shade, setShade] = useState<ShadeLevel | undefined>(undefined);
   const [roofType, setRoofType] = useState<RoofType>("rcc_flat");
   const [panelTiltDeg, setPanelTiltDeg] = useState(25);
   const [panelAzimuthDeg, setPanelAzimuthDeg] = useState(180);
   const [structureHeightM, setStructureHeightM] = useState(0.6);
   const [obstacles, setObstacles] = useState<Obstacle[]>([]);
   const [frame, setFrame] = useState<FrameMeasurement | undefined>(undefined);
-
-  // Step 3: Quote & Marketplace
   const [quoteText, setQuoteText] = useState("");
   const [quoteImages, setQuoteImages] = useState<ClientImageAttachment[]>([]);
+  const [notes, setNotes] = useState("");
 
-  // Step 4: Live Agent Stream & Report
+  // Agent
   const [running, setRunning] = useState(false);
   const [auditId, setAuditId] = useState<string | null>(null);
   const [events, setEvents] = useState<AgentEvent[]>([]);
-  const [awaitingQuestions, setAwaitingQuestions] = useState<AgentQuestion[]>([]);
+  const [questions, setQuestions] = useState<AgentQuestion[]>([]);
   const [report, setReport] = useState<AuditReport | null>(null);
   const [streamError, setStreamError] = useState<string | null>(null);
   const abortRef = useRef<AbortController | null>(null);
 
-  function loadDemoPreset(profileId: "islamabad_home" | "lahore_3phase" = "islamabad_home") {
-    setDemoProfile(profileId);
-    if (profileId === "lahore_3phase") {
-      setCity("Lahore");
-      setLocation({ lat: 31.5204, lng: 74.3587 });
-      setRoofType("rcc_flat");
-      setPanelTiltDeg(22);
-      setPanelAzimuthDeg(180);
-      setStructureHeightM(1.5);
-      setLoadSheddingHours(2);
-      setHasGenerator(false);
-      setObstacles([DEFAULT_DEMO_OBSTACLES[0]]);
-      setQuoteText(DEMO_QUOTE_TEXT);
-      setNotes(
-        "Lahore LESCO 3-phase 10 kW connection: 6 old copper ceiling fans, 3x 1.5-ton inverter ACs, 2 hrs/day load shedding.",
-      );
-    } else {
-      setCity("Islamabad");
-      setLocation({ lat: 33.6844, lng: 73.0479 });
-      setRoofType("rcc_flat");
-      setPanelTiltDeg(25);
-      setPanelAzimuthDeg(180);
-      setStructureHeightM(1.2);
-      setLoadSheddingHours(6);
-      setHasGenerator(true);
-      setGenKva(5);
-      setGenFuel("petrol");
-      setGenOwned(true);
-      setObstacles(DEFAULT_DEMO_OBSTACLES);
-      setQuoteText(DEMO_QUOTE_TEXT);
-      setNotes(
-        "Islamabad IESCO single-phase 4 kW household: 4 old copper ceiling fans, 2x 1.5-ton inverter ACs, 1HP water pump, 6 hrs/day summer load shedding, installer quoted 10 kW on-grid.",
-      );
-    }
-    setStreamError(null);
+  const stepIdx = STEPS.indexOf(step);
+  const go = (s: Step) => {
+    setStep(s);
+    if (typeof window !== "undefined") window.scrollTo({ top: 0, behavior: "smooth" });
+  };
+  const next = () => go(STEPS[Math.min(STEPS.length - 1, stepIdx + 1)]);
+  const back = () => go(STEPS[Math.max(0, stepIdx - 1)]);
+
+  useEffect(() => {
+    document.documentElement.lang = lang;
+    document.documentElement.dir = "ltr";
+  }, [lang]);
+
+  function pickCity(c: (typeof CITIES)[number]) {
+    setCity(c.name);
+    setLocation({ lat: c.lat, lng: c.lng });
+    setPanelTiltDeg(recommendedPanelTiltDeg(c.lat));
+    setGpsState("idle");
   }
 
-  async function handleFileUploads(
-    files: FileList | null,
-    target: "bill" | "appliance",
-    current: ClientImageAttachment[],
-    setter: (next: ClientImageAttachment[]) => void,
-    max: number,
-  ) {
+  function locate() {
+    if (!navigator.geolocation) return setGpsState("fail");
+    setGpsState("busy");
+    navigator.geolocation.getCurrentPosition(
+      (pos) => {
+        const loc = {
+          lat: Math.round(pos.coords.latitude * 10000) / 10000,
+          lng: Math.round(pos.coords.longitude * 10000) / 10000,
+          accuracyM: Math.round(pos.coords.accuracy),
+        };
+        setLocation(loc);
+        setCity(undefined);
+        setPanelTiltDeg(recommendedPanelTiltDeg(loc.lat));
+        setGpsState("ok");
+      },
+      () => setGpsState("fail"),
+      { enableHighAccuracy: true, timeout: 8000 },
+    );
+  }
+
+  async function addImages(files: FileList | null, label: string, cur: ClientImageAttachment[], set: (n: ClientImageAttachment[]) => void, max: number) {
     if (!files) return;
     const added: ClientImageAttachment[] = [];
-    for (const file of Array.from(files).slice(0, max - current.length)) {
-      added.push(
-        await compressImageFile(
-          file,
-          target === "bill" ? "DISCO Electricity Bill" : "Home Appliance",
-        ),
-      );
+    for (const f of Array.from(files).slice(0, max - cur.length)) {
+      try {
+        added.push(await compressImageFile(f, label));
+      } catch {
+        /* undecodable image — skip */
+      }
     }
-    setter([...current, ...added].slice(0, max));
-    if (added.length > 0) setDemoProfile(undefined);
+    set([...cur, ...added].slice(0, max));
+    if (added.length) setDemoProfile(undefined);
   }
 
-  const consumeNdjsonStream = useCallback(async (res: Response) => {
+  const consume = useCallback(async (res: Response) => {
     if (!res.ok || !res.body) {
-      const jsonErr = await res.json().catch(() => null) as { error?: string } | null;
-      const msg = jsonErr?.error ?? (`Server returned HTTP ${res.status}`);
-      if (res.status >= 400 && res.status < 500) {
-        setAwaitingQuestions([]);
-      }
-      throw new Error(msg);
+      const j = (await res.json().catch(() => null)) as { error?: string } | null;
+      if (res.status >= 400 && res.status < 500) setQuestions([]);
+      throw new Error(j?.error ?? `Server returned HTTP ${res.status}`);
     }
-
     const reader = res.body.getReader();
-    const decoder = new TextDecoder();
-    let buffer = "";
+    const dec = new TextDecoder();
+    let buf = "";
     let sawDone = false;
     let sawError = false;
-
-    const handleLine = (line: string) => {
-      const trimmed = line.trim();
-      if (!trimmed) return;
+    const handle = (line: string) => {
+      const s = line.trim();
+      if (!s) return;
       try {
-        const parsed = AgentEvent.safeParse(JSON.parse(trimmed));
+        const parsed = AgentEvent.safeParse(JSON.parse(s));
         if (!parsed.success) return;
         const ev = parsed.data;
-        setEvents((prev) => [...prev, ev]);
-        if (ev.type === "started") {
-          setAuditId(ev.auditId);
-        } else if (ev.type === "question") {
-          setAwaitingQuestions(ev.questions);
-        } else if (ev.type === "report") {
+        setEvents((p) => [...p, ev]);
+        if (ev.type === "started") setAuditId(ev.auditId);
+        else if (ev.type === "question") setQuestions(ev.questions);
+        else if (ev.type === "report") {
           setReport(ev.report);
-          setAwaitingQuestions([]);
+          setQuestions([]);
         } else if (ev.type === "error") {
           sawError = true;
           setStreamError(ev.message);
         } else if (ev.type === "done") {
           sawDone = true;
-          if (ev.status !== "awaiting_user") {
-            setAwaitingQuestions([]);
-          }
-          if (ev.status === "failed" && !sawError) {
-            setStreamError("The agent could not complete the audit. Check your inputs or API key and try again.");
-          }
+          if (ev.status !== "awaiting_user") setQuestions([]);
+          if (ev.status === "failed" && !sawError) setStreamError("The audit couldn't finish. Check your inputs or AI key and try again.");
         }
       } catch {
-        // Ignore malformed NDJSON fragment
+        /* partial line */
       }
     };
-
     while (true) {
       const { value, done } = await reader.read();
       if (done) break;
-      buffer += decoder.decode(value, { stream: true });
-      const lines = buffer.split("\n");
-      buffer = lines.pop() ?? "";
-      for (const line of lines) handleLine(line);
+      buf += dec.decode(value, { stream: true });
+      const lines = buf.split("\n");
+      buf = lines.pop() ?? "";
+      lines.forEach(handle);
     }
-    if (buffer.trim()) handleLine(buffer);
-
-    if (!sawDone && !sawError) {
-      setStreamError("Stream ended before the agent finished. Please try running the audit again.");
-    }
+    if (buf.trim()) handle(buf);
+    if (!sawDone && !sawError) setStreamError("The connection dropped before the audit finished.");
   }, []);
 
-  async function runAudit() {
+  function headers() {
+    const h: Record<string, string> = { "Content-Type": "application/json", "x-ai-provider": provider };
+    if (apiKey.trim()) h["x-ai-key"] = apiKey.trim();
+    return h;
+  }
+
+  async function runAudit(override?: { demo?: "islamabad_home" | "lahore_3phase" }) {
     abortRef.current?.abort();
     const ac = new AbortController();
     abortRef.current = ac;
-
     setRunning(true);
     setEvents([]);
-    setAwaitingQuestions([]);
+    setQuestions([]);
     setReport(null);
     setStreamError(null);
-    setActiveTab("report");
+    go("run");
 
-    const payloadInput: AuditInput = {
-      language: lang,
-      billImages: billImages.map(({ mimeType, base64, label }) => ({ mimeType, base64, label })),
-      applianceImages: applianceImages.map(({ mimeType, base64, label }) => ({
-        mimeType,
-        base64,
-        label,
-      })),
-      quoteImages: quoteImages.map(({ mimeType, base64, label }) => ({
-        mimeType,
-        base64,
-        label,
-      })),
-      quoteText: quoteText.trim() || undefined,
-      site: {
-        location,
-        city,
-        roofType,
-        panelTiltDeg,
-        panelAzimuthDeg,
-        structureHeightM,
-        loadSheddingHoursPerDay: loadSheddingHours,
-        generator: hasGenerator
-          ? {
-              kva: genKva,
-              fuel: genFuel,
-              litresPerHour: Math.max(0.8, Math.round(genKva * 0.35 * 10) / 10),
-              fuelPricePkrPerLitre: genFuel === "diesel" ? 265 : 255,
-              maintenancePkrPerYear: 15000,
-              owned: genOwned,
-              purchasePkr: genOwned ? undefined : 240000,
-            }
-          : undefined,
-      },
-      obstacles,
-      frame,
-      notes: notes.trim() || undefined,
-      demoProfile,
-    };
+    const demo = override?.demo;
+    const shadeNote = shade && shade !== "unknown" ? `Roof shade (owner's estimate): ${shade}.` : "";
+    const input: AuditInput = demo
+      ? // The server's demo profile supplies the bill, site, obstacles and quote.
+        { language: lang, billImages: [], applianceImages: [], quoteImages: [], obstacles: [], site: {}, demoProfile: demo }
+      : {
+          language: lang,
+          billImages: billImages.map(({ mimeType, base64, label }) => ({ mimeType, base64, label })),
+          applianceImages: applianceImages.map(({ mimeType, base64, label }) => ({ mimeType, base64, label })),
+          quoteImages: quoteImages.map(({ mimeType, base64, label }) => ({ mimeType, base64, label })),
+          quoteText: quoteText.trim() || undefined,
+          site: {
+            location,
+            city,
+            roofType,
+            panelTiltDeg,
+            panelAzimuthDeg,
+            structureHeightM,
+            loadSheddingHoursPerDay: loadShedding,
+            generator:
+              backup === "own" || backup === "buying"
+                ? {
+                    kva: genKva,
+                    fuel: genFuel,
+                    litresPerHour: Math.max(0.8, Math.round(genKva * 0.35 * 10) / 10),
+                    fuelPricePkrPerLitre: genFuel === "diesel" ? 265 : 255,
+                    maintenancePkrPerYear: 15000,
+                    owned: backup === "own",
+                    purchasePkr: backup === "own" ? undefined : 240000,
+                  }
+                : undefined,
+          },
+          obstacles,
+          frame,
+          notes: [notes.trim(), shadeNote].filter(Boolean).join("\n") || undefined,
+          demoProfile,
+        };
 
     try {
-      const headers: Record<string, string> = {
-        "Content-Type": "application/json",
-        "x-ai-provider": provider,
-      };
-      if (apiKey.trim()) headers["x-ai-key"] = apiKey.trim();
-
-      const res = await fetch("/api/agent", {
-        method: "POST",
-        headers,
-        body: JSON.stringify({ input: payloadInput }),
-        signal: ac.signal,
-      });
-      await consumeNdjsonStream(res);
+      const res = await fetch("/api/agent", { method: "POST", headers: headers(), body: JSON.stringify({ input }), signal: ac.signal });
+      await consume(res);
     } catch (err) {
-      if ((err as Error).name !== "AbortError") {
-        setStreamError(err instanceof Error ? err.message : "Failed to run agent stream");
-      }
+      if ((err as Error).name !== "AbortError") setStreamError(err instanceof Error ? err.message : "Couldn't reach the agent.");
     } finally {
       setRunning(false);
     }
   }
 
-  async function resumeAudit(answers: Record<string, AnswerValue>) {
+  async function resume(answers: Record<string, AnswerValue>) {
     if (!auditId) return;
     setRunning(true);
     setStreamError(null);
-
+    setQuestions([]);
     try {
-      const headers: Record<string, string> = {
-        "Content-Type": "application/json",
-        "x-ai-provider": provider,
-      };
-      if (apiKey.trim()) headers["x-ai-key"] = apiKey.trim();
-
-      const res = await fetch("/api/agent", {
-        method: "POST",
-        headers,
-        body: JSON.stringify({ auditId, answers }),
-      });
-      await consumeNdjsonStream(res);
+      const res = await fetch("/api/agent", { method: "POST", headers: headers(), body: JSON.stringify({ auditId, answers }) });
+      await consume(res);
     } catch (err) {
-      setStreamError(err instanceof Error ? err.message : "Failed to resume agent");
+      setStreamError(err instanceof Error ? err.message : "Couldn't resume the audit.");
     } finally {
       setRunning(false);
     }
   }
 
+  function restart() {
+    abortRef.current?.abort();
+    setReport(null);
+    setEvents([]);
+    setQuestions([]);
+    setStreamError(null);
+    setAuditId(null);
+    go("welcome");
+  }
+
+  async function share() {
+    if (!auditId) return;
+    const url = `${window.location.origin}/audit/${auditId}`;
+    try {
+      if (navigator.share) await navigator.share({ title: "Solar audit", url });
+      else await navigator.clipboard.writeText(url);
+    } catch {
+      /* user cancelled */
+    }
+  }
+
+  const isQuestion = stepIdx >= 1 && stepIdx <= QUESTION_STEPS;
+  const ur = lang === "ur";
+
   return (
-    <div className="min-h-screen bg-[#FAF8F4]">
-      {/* Sticky Header */}
-      <header className="sticky top-0 z-30 border-b border-[#E5E1D8] bg-[#FAF8F4]/95 backdrop-blur-sm no-print">
-        <div className="mx-auto flex max-w-7xl flex-wrap items-center justify-between gap-3 px-4 py-3">
-          <div className="flex items-center gap-2.5">
-            <div className="flex h-9 w-9 items-center justify-center rounded-xl bg-amber-600 text-white shadow-xs">
-              <Sun className="h-5 w-5" />
-            </div>
-            <div>
-              <div className="flex items-center gap-2">
-                <h1 className="text-base font-extrabold tracking-tight text-[#0F1E1A]">
-                  Solar AI
-                </h1>
-                <span className="font-urdu text-sm font-bold text-amber-800">سولر اے آئی</span>
-                <span className="hidden rounded-full bg-emerald-100 px-2 py-0.5 font-mono text-[10px] font-bold text-emerald-900 sm:inline-block">
-                  NEPRA 2026 · Rs 8.13/kWh
-                </span>
-              </div>
-              <p className="text-[11px] text-zinc-500">
-                Pakistan Rooftop Solar, Sensor Shading, Appliance ROI &amp; Quote Auditor
-              </p>
-            </div>
-          </div>
-
-          <div className="flex flex-wrap items-center gap-2">
-            <button
-              type="button"
-              onClick={() => loadDemoPreset("islamabad_home")}
-              className={`inline-flex items-center gap-1.5 rounded-xl border px-3 py-1.5 text-xs font-bold transition ${
-                demoProfile === "islamabad_home"
-                  ? "border-emerald-600 bg-emerald-50 text-emerald-900"
-                  : "border-amber-300 bg-amber-50 text-amber-950 hover:bg-amber-100"
-              }`}
-            >
-              <Sparkles className="h-3.5 w-3.5 text-amber-600" />
-              Demo: Islamabad (1-Ph)
-            </button>
-            <button
-              type="button"
-              onClick={() => loadDemoPreset("lahore_3phase")}
-              className={`hidden sm:inline-flex items-center gap-1.5 rounded-xl border px-2.5 py-1.5 text-xs font-bold transition ${
-                demoProfile === "lahore_3phase"
-                  ? "border-emerald-600 bg-emerald-50 text-emerald-900"
-                  : "border-[#E5E1D8] bg-white text-zinc-700 hover:bg-zinc-50"
-              }`}
-            >
-              Lahore (3-Ph)
-            </button>
-
-            <button
-              type="button"
-              onClick={() => setLang((l) => (l === "en" ? "ur" : "en"))}
-              className="inline-flex items-center gap-1.5 rounded-xl border border-[#E5E1D8] bg-white px-3 py-1.5 text-xs font-bold text-[#0F1E1A] hover:bg-zinc-50"
-            >
-              <Languages className="h-3.5 w-3.5" />
-              {lang === "en" ? "اردو" : "English"}
-            </button>
-
-            <button
-              type="button"
-              onClick={() => setByokOpen(true)}
-              className="inline-flex items-center gap-1.5 rounded-xl border border-[#E5E1D8] bg-white px-3 py-1.5 text-xs font-bold text-[#0F1E1A] hover:bg-zinc-50"
-            >
-              <KeyRound className="h-3.5 w-3.5 text-amber-600" />
-              <span className="uppercase">{provider}</span>
-              {apiKey && <span className="h-2 w-2 rounded-full bg-emerald-500" />}
-            </button>
-
-            <button
-              type="button"
-              onClick={runAudit}
-              disabled={running}
-              className="inline-flex items-center gap-1.5 rounded-xl bg-[#0F1E1A] px-4 py-2 text-xs font-bold text-white shadow-xs hover:bg-zinc-800 disabled:opacity-50"
-            >
-              <Play className="h-3.5 w-3.5 fill-amber-400 text-amber-400" />
-              {running ? "Auditing..." : "Run Solar AI Audit"}
-            </button>
-          </div>
-        </div>
-
-        {/* Navigation Tabs */}
-        <div className="mx-auto flex max-w-7xl gap-1 overflow-x-auto px-4 pb-2">
-          {(
-            [
-              { id: "bill", label: "1. Bill & Appliances", icon: FileSpreadsheet },
-              { id: "roof", label: "2. Roof, SunCalc & Welder", icon: Sun },
-              { id: "quote", label: "3. Quotes, OLX & FB", icon: ShieldCheck },
-              { id: "report", label: "4. Agent Trace & Job Sheet", icon: Zap },
-            ] as const
-          ).map((t) => {
-            const Icon = t.icon;
-            const active = activeTab === t.id;
-            return (
-              <button
-                key={t.id}
-                type="button"
-                onClick={() => setActiveTab(t.id)}
-                className={`inline-flex shrink-0 items-center gap-1.5 rounded-xl px-3.5 py-2 text-xs font-bold transition ${
-                  active
-                    ? "bg-[#0F1E1A] text-white"
-                    : "bg-white/70 text-zinc-700 hover:bg-white"
-                }`}
-              >
-                <Icon className={`h-3.5 w-3.5 ${active ? "text-amber-400" : "text-amber-600"}`} />
-                {t.label}
-              </button>
-            );
-          })}
+    <div className="mx-auto flex min-h-dvh w-full max-w-[480px] flex-col px-4 pt-[max(1rem,env(safe-area-inset-top))]">
+      {/* Header */}
+      <header className="no-print flex items-center justify-between py-3">
+        <button type="button" onClick={restart} aria-label="Home">
+          <Wordmark />
+        </button>
+        <div className="flex items-center gap-2">
+          <button type="button" onClick={() => setLang((l) => (l === "en" ? "ur" : "en"))} className="btn-sm bg-card" aria-label="Switch language">
+            {ur ? "EN" : "اردو"}
+          </button>
+          <button type="button" onClick={() => setByokOpen(true)} className="btn-sm relative w-10 bg-card px-0" aria-label="AI settings">
+            <KeyRound className="h-4 w-4" />
+            {apiKey && <span className="absolute right-1.5 top-1.5 h-2 w-2 rounded-full bg-green-deep" />}
+          </button>
         </div>
       </header>
 
-      {/* Main Content */}
-      <main className="mx-auto max-w-7xl px-4 py-5">
-        <div className="grid gap-5 xl:grid-cols-[1.1fr_0.9fr]">
-          {/* Left Column: Active Wizard Step */}
-          <div className="space-y-4 no-print">
-            {activeTab === "bill" && (
-              <div className="space-y-4">
-                <div className="rounded-2xl border border-[#E5E1D8] bg-white p-4 shadow-xs">
-                  <h2 className="flex items-center gap-2 text-sm font-bold text-[#0F1E1A]">
-                    <Camera className="h-4 w-4 text-amber-600" />
-                    {lang === "ur"
-                      ? "بجلی کا بل اور گھریلو آلات کی تصاویر"
-                      : "DISCO Electricity Bill & Old Appliance Photos"}
-                  </h2>
-                  <p className="mt-1 text-xs text-zinc-500">
-                    Snap your IESCO / LESCO / MEPCO / KE bill (12-month history) and old ceiling fans
-                    or ACs. Photos are downscaled on-device and never stored on disk.
-                  </p>
-
-                  <div className="mt-4 grid gap-3 sm:grid-cols-2">
-                    {/* Bill upload */}
-                    <div className="rounded-xl border border-dashed border-[#D5D0C5] bg-[#FAF8F4] p-3">
-                      <div className="text-xs font-bold text-[#0F1E1A]">
-                        DISCO Bill Photos ({billImages.length}/3)
-                      </div>
-                      <label className="mt-2 inline-flex cursor-pointer items-center gap-1.5 rounded-xl bg-white px-3 py-2 text-xs font-semibold text-[#0F1E1A] border border-[#E5E1D8] hover:bg-zinc-50">
-                        <Camera className="h-3.5 w-3.5 text-amber-600" />
-                        Add Bill Photo
-                        <input
-                          type="file"
-                          accept="image/*"
-                          multiple
-                          className="hidden"
-                          onChange={(e) =>
-                            handleFileUploads(
-                              e.target.files,
-                              "bill",
-                              billImages,
-                              setBillImages,
-                              3,
-                            )
-                          }
-                        />
-                      </label>
-                      {billImages.length > 0 && (
-                        <div className="mt-2 flex flex-wrap gap-2">
-                          {billImages.map((img) => (
-                            <div key={img.id} className="relative">
-                              <Image
-                                src={img.previewUrl}
-                                alt="Bill"
-                                width={56}
-                                height={56}
-                                unoptimized
-                                className="h-14 w-14 rounded-lg object-cover border border-[#E5E1D8]"
-                              />
-                              <button
-                                type="button"
-                                onClick={() =>
-                                  setBillImages((b) => b.filter((x) => x.id !== img.id))
-                                }
-                                className="absolute -right-1 -top-1 rounded-full bg-red-600 px-1.5 text-[10px] font-bold text-white"
-                              >
-                                ×
-                              </button>
-                            </div>
-                          ))}
-                        </div>
-                      )}
-                    </div>
-
-                    {/* Appliance upload */}
-                    <div className="rounded-xl border border-dashed border-[#D5D0C5] bg-[#FAF8F4] p-3">
-                      <div className="text-xs font-bold text-[#0F1E1A]">
-                        Old Appliances / Nameplates ({applianceImages.length}/12)
-                      </div>
-                      <label className="mt-2 inline-flex cursor-pointer items-center gap-1.5 rounded-xl bg-white px-3 py-2 text-xs font-semibold text-[#0F1E1A] border border-[#E5E1D8] hover:bg-zinc-50">
-                        <Camera className="h-3.5 w-3.5 text-emerald-600" />
-                        Snap Fan / AC / Fridge
-                        <input
-                          type="file"
-                          accept="image/*"
-                          multiple
-                          className="hidden"
-                          onChange={(e) =>
-                            handleFileUploads(
-                              e.target.files,
-                              "appliance",
-                              applianceImages,
-                              setApplianceImages,
-                              12,
-                            )
-                          }
-                        />
-                      </label>
-                      {applianceImages.length > 0 && (
-                        <div className="mt-2 flex flex-wrap gap-2">
-                          {applianceImages.map((img) => (
-                            <div key={img.id} className="relative">
-                              <Image
-                                src={img.previewUrl}
-                                alt="Appliance"
-                                width={56}
-                                height={56}
-                                unoptimized
-                                className="h-14 w-14 rounded-lg object-cover border border-[#E5E1D8]"
-                              />
-                              <button
-                                type="button"
-                                onClick={() =>
-                                  setApplianceImages((a) => a.filter((x) => x.id !== img.id))
-                                }
-                                className="absolute -right-1 -top-1 rounded-full bg-red-600 px-1.5 text-[10px] font-bold text-white"
-                              >
-                                ×
-                              </button>
-                            </div>
-                          ))}
-                        </div>
-                      )}
-                    </div>
-                  </div>
-                </div>
-
-                {/* Household load, outages & generator */}
-                <div className="rounded-2xl border border-[#E5E1D8] bg-white p-4 shadow-xs space-y-4">
-                  <div>
-                    <div className="flex items-center justify-between text-xs font-bold text-[#0F1E1A]">
-                      <span>Load-Shedding Hours per Day (لوڈ شیڈنگ)</span>
-                      <span className="flex items-center gap-2 font-mono text-amber-700">
-                        {loadSheddingHours === undefined
-                          ? "Not set (agent will ask)"
-                          : `${loadSheddingHours} hrs/day`}
-                        {loadSheddingHours !== undefined && (
-                          <button
-                            type="button"
-                            onClick={() => setLoadSheddingHours(undefined)}
-                            className="rounded border border-[#E5E1D8] px-1.5 py-0.5 text-[10px] font-sans text-zinc-600 hover:bg-zinc-100"
-                          >
-                            Clear
-                          </button>
-                        )}
-                      </span>
-                    </div>
-                    <input
-                      type="range"
-                      min={0}
-                      max={16}
-                      step={0.5}
-                      value={loadSheddingHours ?? 0}
-                      onChange={(e) => setLoadSheddingHours(Number(e.target.value))}
-                      className="mt-2 w-full accent-amber-600"
-                    />
-                  </div>
-
-                  <div className="rounded-xl border border-[#E5E1D8] bg-[#FAF8F4] p-3">
-                    <label className="flex items-center gap-2 text-xs font-bold text-[#0F1E1A]">
-                      <input
-                        type="checkbox"
-                        checked={hasGenerator}
-                        onChange={(e) => setHasGenerator(e.target.checked)}
-                        className="h-4 w-4 accent-amber-600"
-                      />
-                      Compare against Petrol/Gas/Diesel Generator
-                    </label>
-                    {hasGenerator && (
-                      <div className="mt-3 grid gap-2 sm:grid-cols-3 text-xs">
-                        <div>
-                          <label className="font-semibold text-zinc-600">Size (kVA)</label>
-                          <input
-                            type="number"
-                            min={1}
-                            max={25}
-                            step={0.5}
-                            value={genKva}
-                            onChange={(e) => setGenKva(Number(e.target.value) || 5)}
-                            className="mt-1 w-full rounded-lg border border-[#E5E1D8] bg-white px-2.5 py-1.5 font-mono"
-                          />
-                        </div>
-                        <div>
-                          <label className="font-semibold text-zinc-600">Fuel</label>
-                          <select
-                            value={genFuel}
-                            onChange={(e) => setGenFuel(e.target.value as FuelType)}
-                            className="mt-1 w-full rounded-lg border border-[#E5E1D8] bg-white px-2.5 py-1.5"
-                          >
-                            <option value="petrol">Petrol</option>
-                            <option value="diesel">Diesel</option>
-                            <option value="gas">Gas</option>
-                          </select>
-                        </div>
-                        <div>
-                          <label className="font-semibold text-zinc-600">Ownership</label>
-                          <select
-                            value={genOwned ? "owned" : "buying"}
-                            onChange={(e) => setGenOwned(e.target.value === "owned")}
-                            className="mt-1 w-full rounded-lg border border-[#E5E1D8] bg-white px-2.5 py-1.5"
-                          >
-                            <option value="owned">Already Own</option>
-                            <option value="buying">Considering Buying</option>
-                          </select>
-                        </div>
-                      </div>
-                    )}
-                  </div>
-
-                  <div>
-                    <label className="block text-xs font-bold text-[#0F1E1A]">
-                      Appliances &amp; Context Notes (Optional)
-                    </label>
-                    <textarea
-                      rows={3}
-                      value={notes}
-                      onChange={(e) => setNotes(e.target.value)}
-                      placeholder="e.g. 5 old ceiling fans, 2 inverter ACs, single-phase meter, daytime work from home..."
-                      className="mt-1.5 w-full rounded-xl border border-[#E5E1D8] bg-[#FAF8F4] p-3 text-xs focus:border-amber-600 focus:outline-none"
-                    />
-                  </div>
-                </div>
-              </div>
-            )}
-
-            {activeTab === "roof" && (
-              <RoofAndWelderPanel
-                location={location}
-                city={city}
-                roofType={roofType}
-                panelTiltDeg={panelTiltDeg}
-                panelAzimuthDeg={panelAzimuthDeg}
-                structureHeightM={structureHeightM}
-                obstacles={obstacles}
-                frame={frame}
-                lang={lang}
-                onUpdateSite={(patch) => {
-                  if (patch.location) setLocation(patch.location);
-                  if (patch.city) setCity(patch.city);
-                  if (patch.roofType) setRoofType(patch.roofType);
-                  if (patch.panelTiltDeg !== undefined) setPanelTiltDeg(patch.panelTiltDeg);
-                  if (patch.panelAzimuthDeg !== undefined)
-                    setPanelAzimuthDeg(patch.panelAzimuthDeg);
-                  if (patch.structureHeightM !== undefined)
-                    setStructureHeightM(patch.structureHeightM);
-                }}
-                onObstaclesChange={setObstacles}
-                onCaptureFrame={setFrame}
-              />
-            )}
-
-            {activeTab === "quote" && (
-              <QuoteAuditorPanel
-                quoteText={quoteText}
-                onQuoteTextChange={setQuoteText}
-                quoteImages={quoteImages}
-                onQuoteImagesChange={setQuoteImages}
-                design={report?.design}
-                provider={provider}
-                apiKey={apiKey}
-                lang={lang}
-              />
-            )}
-
-            {activeTab === "report" && !report && (
-              <div className="rounded-2xl border border-[#E5E1D8] bg-white p-8 text-center">
-                <Sparkles className="mx-auto h-8 w-8 text-amber-500" />
-                <h3 className="mt-2 text-sm font-bold text-[#0F1E1A]">
-                  Ready to Run Full Solar &amp; NEPRA 2026 Audit
-                </h3>
-                <p className="mt-1 text-xs text-zinc-500">
-                  Click <strong>&ldquo;Run Solar AI Audit&rdquo;</strong> above (or load the
-                  Islamabad Demo first) to watch the agent verify every rule and generate your
-                  printable Urdu/English Job Sheet.
-                </p>
-              </div>
-            )}
-
-            {activeTab === "report" && report && <ReportView report={report} lang={lang} />}
-          </div>
-
-          {/* Right Column: Always-visible Live Agent Execution Trace + Quick Report Summary */}
-          <div className="space-y-4">
-            <AgentTracePanel
-              events={events}
-              running={running}
-              awaitingQuestions={awaitingQuestions}
-              onSubmitAnswers={resumeAudit}
-              lang={lang}
-            />
-
-            {streamError && (
-              <div className="flex items-start gap-2 rounded-2xl border border-red-200 bg-red-50 p-4 text-xs text-red-900 no-print">
-                <AlertCircle className="mt-0.5 h-4 w-4 shrink-0 text-red-600" />
-                <div>
-                  <div className="font-bold">Agent Request Notice</div>
-                  <p className="mt-0.5">{streamError}</p>
-                </div>
-              </div>
-            )}
-
-            {/* When on tabs 1-3, show report below trace if already computed */}
-            {activeTab !== "report" && report && <ReportView report={report} lang={lang} />}
-          </div>
+      {isQuestion && (
+        <div className="no-print mt-3">
+          <Progress value={(stepIdx - 1) / QUESTION_STEPS} label={t(lang, "Your progress", "آپ کی پیش رفت")} />
         </div>
+      )}
+
+      <main key={step} className="flex-1 pb-36 pt-6">
+        {/* ── Welcome ── */}
+        {step === "welcome" && (
+          <section className="flex min-h-[calc(100dvh-9rem)] flex-col">
+            <div className="rise flex flex-1 items-center justify-center">
+              <HouseArt className="w-full max-w-[380px]" />
+            </div>
+            <h1 className="rise-2 mt-6 text-[34px] font-semibold leading-[1.15] tracking-tight">
+              {t(lang, "Get the right solar for your home", "اپنے گھر کے لیے صحیح سولر")}
+            </h1>
+            <div className="rise-3 mt-8 space-y-3">
+              <button type="button" className="btn w-full" onClick={next}>
+                {t(lang, "Get started", "شروع کریں")} <ArrowRight className="h-4 w-4" />
+              </button>
+              <div className="flex items-center justify-center gap-2 text-xs text-muted">
+                <span>{t(lang, "Try a demo:", "ڈیمو:")}</span>
+                <button type="button" className="btn-sm bg-card" onClick={() => runAudit({ demo: "islamabad_home" })}>
+                  {t(lang, "Islamabad", "اسلام آباد")}
+                </button>
+                <button type="button" className="btn-sm bg-card" onClick={() => runAudit({ demo: "lahore_3phase" })}>
+                  {t(lang, "Lahore", "لاہور")}
+                </button>
+              </div>
+            </div>
+          </section>
+        )}
+
+        {/* ── Bill ── */}
+        {step === "bill" && (
+          <StepBody title={t(lang, "Snap your electricity bill", "اپنے بجلی کے بل کی تصویر لیں")} art={<BillArt className="h-40" />}>
+            <PhotoPicker
+              images={billImages}
+              max={3}
+              onAdd={(f) => addImages(f, "Electricity bill", billImages, setBillImages, 3)}
+              onRemove={(id) => setBillImages((b) => b.filter((x) => x.id !== id))}
+              label={t(lang, "Add bill photo", "بل کی تصویر")}
+              icon={<Camera className="h-6 w-6" />}
+            />
+          </StepBody>
+        )}
+
+        {/* ── City ── */}
+        {step === "city" && (
+          <StepBody title={t(lang, "Where is your home?", "آپ کا گھر کہاں ہے؟")} art={<StreetArt className="h-36" />}>
+            <Tile on={gpsState === "ok"} onClick={locate} className="w-full flex-row py-4">
+              <LocateFixed className={`h-5 w-5 ${gpsState === "busy" ? "animate-pulse" : ""}`} />
+              {gpsState === "busy"
+                ? t(lang, "Locating…", "تلاش…")
+                : gpsState === "ok"
+                  ? t(lang, "Using my location", "میرا مقام")
+                  : gpsState === "fail"
+                    ? t(lang, "Location off — pick a city", "شہر منتخب کریں")
+                    : t(lang, "Use my location", "میرا مقام استعمال کریں")}
+            </Tile>
+            <div className="mt-3 grid grid-cols-2 gap-3">
+              {CITIES.map((c) => (
+                <Tile key={c.name} on={city === c.name} onClick={() => pickCity(c)} className="py-5">
+                  {ur ? c.ur : c.name}
+                </Tile>
+              ))}
+            </div>
+          </StepBody>
+        )}
+
+        {/* ── Outage ── */}
+        {step === "outage" && (
+          <StepBody title={t(lang, "Hours without power each day?", "روزانہ کتنے گھنٹے بجلی نہیں ہوتی؟")}>
+            <div className="card pt-6">
+              <ArcGauge value={loadShedding ?? 0} min={0} max={16} step={1} onChange={setLoadShedding} minLabel="0h" maxLabel="16h" ariaLabel="Load-shedding hours per day">
+                <OutageArt className="h-12" />
+                <span className="text-[44px] font-semibold leading-none tracking-tight">
+                  {loadShedding === undefined ? "—" : loadShedding}
+                  <span className="ml-1 text-lg font-medium text-muted">h</span>
+                </span>
+              </ArcGauge>
+              <div className="-mt-2 flex items-center justify-center gap-3">
+                <button type="button" className="btn-round bg-soft" aria-label="Less" onClick={() => setLoadShedding(Math.max(0, (loadShedding ?? 0) - 1))}>
+                  <Minus className="h-4 w-4" />
+                </button>
+                <button type="button" className={`btn-sm h-14 px-5 ${loadShedding === undefined ? "bg-green" : "bg-soft"}`} onClick={() => setLoadShedding(undefined)}>
+                  {t(lang, "Not sure", "معلوم نہیں")}
+                </button>
+                <button type="button" className="btn-round bg-soft" aria-label="More" onClick={() => setLoadShedding(Math.min(16, (loadShedding ?? 0) + 1))}>
+                  <Plus className="h-4 w-4" />
+                </button>
+              </div>
+            </div>
+          </StepBody>
+        )}
+
+        {/* ── Backup ── */}
+        {step === "backup" && (
+          <StepBody title={t(lang, "Any backup power now?", "کوئی بیک اپ بجلی ہے؟")} art={<GeneratorArt className="h-32" />}>
+            <div className="grid grid-cols-3 gap-3">
+              {(
+                [
+                  ["none", t(lang, "None", "کوئی نہیں")],
+                  ["own", t(lang, "Generator", "جنریٹر")],
+                  ["buying", t(lang, "Buying one", "خریدنا ہے")],
+                ] as const
+              ).map(([v, l]) => (
+                <Tile key={v} on={backup === v} onClick={() => setBackup(v)} className="py-6">
+                  {l}
+                </Tile>
+              ))}
+            </div>
+            {(backup === "own" || backup === "buying") && (
+              <div className="card rise mt-3 space-y-4">
+                <div className="flex gap-2">
+                  {(["petrol", "diesel", "gas"] as const).map((f) => (
+                    <button key={f} type="button" onClick={() => setGenFuel(f)} className={`btn-sm flex-1 capitalize ${genFuel === f ? "bg-green" : ""}`}>
+                      {f}
+                    </button>
+                  ))}
+                </div>
+                <div className="flex items-center justify-between">
+                  <span className="label">{t(lang, "Size", "سائز")}</span>
+                  <div className="flex items-center gap-3">
+                    <button type="button" className="btn-round h-10 w-10 bg-soft" aria-label="Smaller" onClick={() => setGenKva((k) => Math.max(1, k - 0.5))}>
+                      <Minus className="h-4 w-4" />
+                    </button>
+                    <span className="w-16 text-center text-lg font-semibold">{genKva} kVA</span>
+                    <button type="button" className="btn-round h-10 w-10 bg-soft" aria-label="Bigger" onClick={() => setGenKva((k) => Math.min(25, k + 0.5))}>
+                      <Plus className="h-4 w-4" />
+                    </button>
+                  </div>
+                </div>
+              </div>
+            )}
+          </StepBody>
+        )}
+
+        {/* ── Roof ── */}
+        {step === "roof" && (
+          <StepBody title={t(lang, "Does your roof get sunlight?", "کیا چھت پر دھوپ آتی ہے؟")}>
+            <div className="grid grid-cols-2 gap-3">
+              {(
+                [
+                  ["clear", t(lang, "Sun all day", "سارا دن دھوپ")],
+                  ["some", t(lang, "Some shade", "کچھ سایہ")],
+                  ["heavy", t(lang, "Heavy shade", "زیادہ سایہ")],
+                  ["unknown", t(lang, "Not sure", "معلوم نہیں")],
+                ] as const
+              ).map(([v, l]) => (
+                <Tile key={v} on={shade === v} onClick={() => setShade(v)} className="aspect-[4/4.4] p-3">
+                  <HouseArt shade={v} compact className="w-full" />
+                  {l}
+                </Tile>
+              ))}
+            </div>
+            <div className="mt-3 flex gap-2">
+              {(
+                [
+                  ["rcc_flat", t(lang, "Flat roof", "سیدھی چھت")],
+                  ["tin_sloped", t(lang, "Sloped / tin", "ڈھلوان")],
+                ] as const
+              ).map(([v, l]) => (
+                <button key={v} type="button" onClick={() => setRoofType(v)} className={`btn-sm h-12 flex-1 ${roofType === v ? "bg-green" : "bg-card"}`}>
+                  {l}
+                </button>
+              ))}
+            </div>
+            <button type="button" onClick={() => setSheet("roof")} className="card mt-3 flex w-full items-center gap-3 p-4 text-left">
+              <span className="flex h-11 w-11 items-center justify-center rounded-full bg-green-soft text-green-deep">
+                <Ruler className="h-5 w-5" />
+              </span>
+              <span className="flex-1">
+                <span className="block text-sm font-semibold">{t(lang, "Measure with your phone", "فون سے ناپیں")}</span>
+                <span className="text-xs text-muted">
+                  {obstacles.length
+                    ? t(lang, `${obstacles.length} obstacle(s) added`, `${obstacles.length} رکاوٹیں`)
+                    : t(lang, "Walls, tanks, trees · tilt", "دیواریں، ٹینک، درخت")}
+                </span>
+              </span>
+              <ArrowRight className="h-4 w-4 text-muted" />
+            </button>
+          </StepBody>
+        )}
+
+        {/* ── Extras ── */}
+        {step === "extras" && (
+          <StepBody title={t(lang, "Anything else?", "کچھ اور؟")}>
+            <div className="grid grid-cols-2 gap-3">
+              <label className="tile cursor-pointer py-6">
+                <Refrigerator className="h-6 w-6" />
+                {t(lang, "Old appliances", "پرانے آلات")}
+                {applianceImages.length > 0 && <span className="chip bg-green-soft text-green-deep">{applianceImages.length}</span>}
+                <input type="file" accept="image/*" multiple className="sr-only" onChange={(e) => addImages(e.target.files, "Home appliance", applianceImages, setApplianceImages, 12)} />
+              </label>
+              <button type="button" className="tile py-6" data-on={!!(quoteText.trim() || quoteImages.length)} onClick={() => setSheet("quote")}>
+                <FileText className="h-6 w-6" />
+                {t(lang, "Installer quote", "انسٹالر کوٹیشن")}
+              </button>
+            </div>
+            {applianceImages.length > 0 && (
+              <Thumbs images={applianceImages} onRemove={(id) => setApplianceImages((a) => a.filter((x) => x.id !== id))} />
+            )}
+            <textarea
+              rows={3}
+              value={notes}
+              onChange={(e) => setNotes(e.target.value)}
+              placeholder={t(lang, "Notes (optional) — e.g. 2 ACs, work from home", "نوٹس (اختیاری)")}
+              className="mt-3 w-full resize-none rounded-[24px] bg-card p-5 text-[15px] outline-none ring-green placeholder:text-muted focus:ring-2"
+            />
+          </StepBody>
+        )}
+
+        {/* ── Run / Result ── */}
+        {step === "run" &&
+          (report && !running && questions.length === 0 ? (
+            <ReportView report={report} lang={lang} onShare={auditId ? share : undefined} />
+          ) : (
+            <AgentRun events={events} running={running} questions={questions} error={streamError} lang={lang} onAnswer={resume} onRetry={() => runAudit()} />
+          ))}
       </main>
 
-      <ByokSettingsModal
-        open={byokOpen}
-        onClose={() => setByokOpen(false)}
-        provider={provider}
-        onProviderChange={setProvider}
-        apiKey={apiKey}
-        onApiKeyChange={setApiKey}
-        lang={lang}
-      />
+      {/* Bottom bar */}
+      {isQuestion && (
+        <nav className="no-print fixed inset-x-0 bottom-0 z-20 bg-gradient-to-t from-bg via-bg to-bg/0 pb-[max(1rem,env(safe-area-inset-bottom))] pt-6">
+          <div className="mx-auto flex max-w-[480px] items-center gap-3 px-4">
+            <Dots count={QUESTION_STEPS} active={stepIdx - 1} />
+            <div className="flex-1" />
+            <button type="button" onClick={back} className="btn-round" aria-label="Back">
+              <ArrowLeft className="h-5 w-5" />
+            </button>
+            {step === "extras" ? (
+              <button type="button" onClick={() => runAudit()} className="btn">
+                <Zap className="h-4 w-4" /> {t(lang, "Run audit", "آڈٹ کریں")}
+              </button>
+            ) : (
+              <button type="button" onClick={next} className="btn px-9">
+                {t(lang, "Next", "اگلا")}
+              </button>
+            )}
+          </div>
+        </nav>
+      )}
+
+      {step === "run" && report && !running && (
+        <nav className="no-print fixed inset-x-0 bottom-0 z-20 bg-gradient-to-t from-bg via-bg to-bg/0 pb-[max(1rem,env(safe-area-inset-bottom))] pt-6">
+          <div className="mx-auto flex max-w-[480px] items-center gap-2 px-4">
+            <button type="button" onClick={restart} className="btn-round" aria-label="Start over">
+              <RotateCcw className="h-5 w-5" />
+            </button>
+            <button type="button" onClick={() => setSheet("roof")} className="btn flex-1 bg-card px-4">
+              <Ruler className="h-4 w-4" /> {t(lang, "Roof", "چھت")}
+            </button>
+            <button type="button" onClick={() => setSheet("quote")} className="btn flex-1 px-4">
+              <FileText className="h-4 w-4" /> {t(lang, "Quote", "کوٹیشن")}
+            </button>
+          </div>
+        </nav>
+      )}
+
+      <Sheet open={sheet === "roof"} onClose={() => setSheet(null)} title={t(lang, "Roof & shade", "چھت اور سایہ")}>
+        <RoofAndWelderPanel
+          location={location}
+          city={city}
+          roofType={roofType}
+          panelTiltDeg={panelTiltDeg}
+          panelAzimuthDeg={panelAzimuthDeg}
+          structureHeightM={structureHeightM}
+          obstacles={obstacles}
+          frame={frame}
+          lang={lang}
+          onUpdateSite={(p) => {
+            if (p.location) setLocation(p.location);
+            if (p.city) setCity(p.city);
+            if (p.roofType) setRoofType(p.roofType);
+            if (p.panelTiltDeg !== undefined) setPanelTiltDeg(p.panelTiltDeg);
+            if (p.panelAzimuthDeg !== undefined) setPanelAzimuthDeg(p.panelAzimuthDeg);
+            if (p.structureHeightM !== undefined) setStructureHeightM(p.structureHeightM);
+          }}
+          onObstaclesChange={setObstacles}
+          onCaptureFrame={setFrame}
+        />
+      </Sheet>
+
+      <Sheet open={sheet === "quote"} onClose={() => setSheet(null)} title={t(lang, "Check a quote", "کوٹیشن چیک کریں")}>
+        <QuoteAuditorPanel
+          quoteText={quoteText}
+          onQuoteTextChange={setQuoteText}
+          quoteImages={quoteImages}
+          onQuoteImagesChange={setQuoteImages}
+          design={report?.design}
+          provider={provider}
+          apiKey={apiKey}
+          lang={lang}
+        />
+      </Sheet>
+
+      <ByokSettingsModal open={byokOpen} onClose={() => setByokOpen(false)} provider={provider} onProviderChange={setProvider} apiKey={apiKey} onApiKeyChange={setApiKey} lang={lang} />
+    </div>
+  );
+}
+
+function StepBody({ title, art, children }: { title: string; art?: React.ReactNode; children: React.ReactNode }) {
+  return (
+    <section>
+      <h1 className="rise text-[26px] font-medium leading-snug tracking-tight">{title}</h1>
+      {art && <div className="rise-2 my-6 flex justify-center">{art}</div>}
+      <div className={`rise-3 ${art ? "" : "mt-6"}`}>{children}</div>
+    </section>
+  );
+}
+
+function PhotoPicker({ images, max, onAdd, onRemove, label, icon }: { images: ClientImageAttachment[]; max: number; onAdd: (f: FileList | null) => void; onRemove: (id: string) => void; label: string; icon: React.ReactNode }) {
+  return (
+    <div>
+      {images.length < max && (
+        <label className="tile w-full cursor-pointer border-2 border-dashed border-line py-8 text-ink">
+          <span className="flex h-14 w-14 items-center justify-center rounded-full bg-green">{icon}</span>
+          {label}
+          <input type="file" accept="image/*" capture="environment" multiple className="sr-only" onChange={(e) => onAdd(e.target.files)} />
+        </label>
+      )}
+      <Thumbs images={images} onRemove={onRemove} />
+    </div>
+  );
+}
+
+function Thumbs({ images, onRemove }: { images: ClientImageAttachment[]; onRemove: (id: string) => void }) {
+  if (!images.length) return null;
+  return (
+    <div className="mt-3 flex flex-wrap gap-2">
+      {images.map((img) => (
+        <div key={img.id} className="relative">
+          <Image src={img.previewUrl} alt={img.label ?? "Photo"} width={72} height={72} unoptimized className="h-[72px] w-[72px] rounded-2xl object-cover" />
+          <button type="button" onClick={() => onRemove(img.id)} aria-label="Remove photo" className="absolute -right-1.5 -top-1.5 flex h-6 w-6 items-center justify-center rounded-full bg-ink text-white">
+            <X className="h-3 w-3" />
+          </button>
+        </div>
+      ))}
     </div>
   );
 }
