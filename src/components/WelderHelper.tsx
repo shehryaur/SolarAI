@@ -13,7 +13,6 @@ import {
 } from "@/sensors/orientation";
 import {
   azimuthFromShadowOffset,
-  getSteelFrameCompassWarning,
   getSunAlignmentGuide,
 } from "@/sensors/sunAlign";
 
@@ -87,7 +86,6 @@ export function WelderHelper({
 
   const tiltDelta = Math.abs(liveTilt - targetTiltDeg);
   const tiltAligned = tiltDelta <= 1.5;
-  const warning = getSteelFrameCompassWarning();
 
   async function enablePhoneSensors() {
     if (isIosOrientationPermissionRequired()) {
@@ -122,82 +120,68 @@ export function WelderHelper({
   }
 
   return (
-    <div className="rounded-2xl border border-[#E5E1D8] bg-white p-4 shadow-xs">
+    <div className="rounded-[24px] bg-card p-4">
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div>
-          <h3 className="flex items-center gap-2 text-sm font-bold text-[#0F1E1A]">
-            <Smartphone className="h-4 w-4 text-amber-600" />
-            {lang === "ur"
-              ? "ویلڈر فریم ٹلٹ اور سمت مددگار"
-              : "Welder Frame Tilt & Sun-Shadow Alignment"}
+          <h3 className="flex items-center gap-2 text-sm font-semibold text-ink">
+            <Smartphone className="h-4 w-4 text-green-deep" />
+            {lang === "ur" ? "ویلڈر گائیڈ" : "Welder guide"}
           </h3>
-          <p className="text-xs text-zinc-500">
-            Lay phone flat on the welded GI rail for tilt; use stick shadow for true South.
-          </p>
         </div>
 
         <button
           type="button"
           onClick={sensorActive ? () => setSensorActive(false) : enablePhoneSensors}
-          className={`rounded-xl px-3 py-2 text-xs font-bold transition ${
+          className={`rounded-2xl px-3 py-2 text-xs font-semibold transition ${
             sensorActive
-              ? "bg-emerald-600 text-white hover:bg-emerald-700"
-              : "bg-[#0F1E1A] text-white hover:bg-zinc-800"
+              ? "bg-green text-ink"
+              : "bg-ink text-white hover:bg-ink/90"
           }`}
         >
-          {sensorActive ? "Phone Sensors Active" : "Enable Phone Gyroscope"}
+          {sensorActive ? "Sensor on" : "Use phone"}
         </button>
       </div>
 
       {perm === "denied" && (
-        <div className="mt-2 rounded-xl bg-amber-50 p-2.5 text-xs text-amber-900">
-          Motion sensor permission denied (HTTPS required on iOS Safari). Use the manual tilt
-          slider below to test or enter the frame angle.
+        <div className="mt-2 rounded-2xl bg-amber-50 p-2.5 text-xs text-amber-900">
+          Motion access denied — use the slider.
         </div>
       )}
 
-      {/* Steel frame magnetic compass warning */}
-      <div className="mt-3 flex items-start gap-2 rounded-xl border border-amber-200 bg-amber-50/80 p-3 text-xs text-amber-950">
-        <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-amber-700" />
-        <div>
-          <p className="font-semibold">{warning.en}</p>
-          {lang === "ur" && <p className="font-urdu mt-1 text-right">{warning.ur}</p>}
-        </div>
-      </div>
+      <p className="mt-3 flex items-center gap-2 rounded-2xl bg-amber-50 px-3 py-2 text-xs text-amber-900">
+        <AlertTriangle className="h-3.5 w-3.5 shrink-0" />
+        {lang === "ur" ? "سٹیل پر کمپاس غلط — سایہ استعمال کریں" : "Compass is wrong near steel — use the shadow."}
+      </p>
 
-      <div className="mt-3 grid gap-3 sm:grid-cols-2">
+      <div className="mt-3 grid gap-3">
         {/* Live Tilt Bubble / Angle Box */}
         <div
-          className={`rounded-xl border p-4 transition ${
-            tiltAligned ? "border-emerald-400 bg-emerald-50/70" : "border-[#E5E1D8] bg-[#FAF8F4]"
+          className={`rounded-2xl border p-4 transition ${
+            tiltAligned ? "border-emerald-400 bg-emerald-50/70" : "border-line bg-soft"
           }`}
         >
-          <div className="flex items-center justify-between text-xs font-semibold text-zinc-600">
-            <span>FRAME TILT</span>
-            <span>Target: {targetTiltDeg}°</span>
+          <div className="flex items-center justify-between text-xs font-semibold text-muted">
+            <span>Tilt</span>
+            <span>Target {targetTiltDeg}°</span>
           </div>
           <div className="mt-2 flex items-baseline gap-2">
-            <span className="font-mono text-4xl font-extrabold tracking-tight text-[#0F1E1A]">
+            <span className="tabular-nums text-4xl font-semibold tracking-tight text-ink">
               {liveTilt.toFixed(1)}°
             </span>
             {tiltAligned ? (
-              <span className="inline-flex items-center gap-1 rounded-full bg-emerald-600 px-2 py-0.5 text-[11px] font-bold text-white">
-                <CheckCircle2 className="h-3 w-3" /> Welder Lock
+              <span className="inline-flex items-center gap-1 rounded-full bg-emerald-600 px-2 py-0.5 text-[11px] font-semibold text-white">
+                <CheckCircle2 className="h-3 w-3" /> Locked
               </span>
             ) : (
-              <span className="font-mono text-xs font-semibold text-amber-700">
+              <span className="tabular-nums text-xs font-semibold text-green-deep">
                 {liveTilt < targetTiltDeg
-                  ? `Raise +${(targetTiltDeg - liveTilt).toFixed(1)}°`
-                  : `Lower -${(liveTilt - targetTiltDeg).toFixed(1)}°`}
+                  ? `+${(targetTiltDeg - liveTilt).toFixed(1)}°`
+                  : `−${(liveTilt - targetTiltDeg).toFixed(1)}°`}
               </span>
             )}
           </div>
-          <div className="mt-1 text-[11px] text-zinc-500">
-            {sensorActive
-              ? stable
-                ? `Stable reading (σ = ${tiltStdDev}°)`
-                : "Hold phone still on rail..."
-              : "Desktop/stage demo slider:"}
+          <div className="mt-1 text-[11px] text-muted">
+            {sensorActive ? (stable ? `Steady (±${tiltStdDev}°)` : "Hold still on the rail…") : "Lay the phone on the rail"}
           </div>
           <input
             type="range"
@@ -211,57 +195,53 @@ export function WelderHelper({
               setTiltStdDev(0);
               setStable(true);
             }}
-            className="mt-2 w-full accent-emerald-600"
+            className="mt-2 w-full"
           />
           <button
             type="button"
             onClick={() => lockMeasurement("sun_shadow")}
-            className="mt-2 w-full rounded-xl bg-[#0F1E1A] py-2 text-xs font-bold text-white hover:bg-zinc-800"
+            className="mt-2 w-full rounded-2xl bg-ink py-2 text-xs font-semibold text-white hover:bg-ink/90"
           >
-            Save Frame Tilt & Sun-Shadow Angle
+            Save
           </button>
         </div>
 
         {/* Sun-Shadow Azimuth Helper */}
-        <div className="rounded-xl border border-[#E5E1D8] bg-[#FAF8F4] p-4">
-          <div className="flex items-center justify-between text-xs font-semibold text-zinc-600">
+        <div className="rounded-2xl border border-line bg-soft p-4">
+          <div className="flex items-center justify-between text-xs font-semibold text-muted">
             <span className="flex items-center gap-1">
-              <Sun className="h-3.5 w-3.5 text-amber-600" /> SUN-SHADOW TRUE SOUTH
+              <Sun className="h-3.5 w-3.5 text-green-deep" /> Facing (by shadow)
             </span>
-            <span className="font-mono">Target: {targetAzimuthDeg}°</span>
+            <span className="tabular-nums">Target {targetAzimuthDeg}°</span>
           </div>
 
           {sunGuide.usableShadow ? (
             <div className="mt-2 space-y-1.5 text-xs text-zinc-700">
               <p>
-                Right now, a vertical stick&apos;s shadow points toward{" "}
-                <span className="font-mono font-bold text-[#0F1E1A]">
-                  {sunGuide.shadowAzimuthDeg}°
-                </span>{" "}
-                (Sun alt {sunGuide.sunAltitudeDeg}°).
+                Stick shadow now points{" "}
+                <span className="tabular-nums font-semibold text-ink">{sunGuide.shadowAzimuthDeg}°</span>
               </p>
               <p className="font-semibold text-emerald-800">
-                Turn{" "}
-                <span className="font-mono">
+                South = turn{" "}
+                <span className="tabular-nums">
                   {sunGuide.offsetFromShadowToSouthDeg >= 0
-                    ? `${sunGuide.offsetFromShadowToSouthDeg}° clockwise`
-                    : `${Math.abs(sunGuide.offsetFromShadowToSouthDeg)}° counter-clockwise`}
+                    ? `${sunGuide.offsetFromShadowToSouthDeg}° ↻`
+                    : `${Math.abs(sunGuide.offsetFromShadowToSouthDeg)}° ↺`}
                 </span>{" "}
-                from the shadow line for true South (180°).
+                from the shadow
               </p>
             </div>
           ) : (
-            <div className="mt-2 text-xs text-amber-800">
-              Sun is currently near/below horizon ({sunGuide.sunAltitudeDeg}°). Use midday shadow or
-              step 2m away from steel with compass{compassHeading !== null ? ` (${compassHeading}°)` : ""}.
+            <div className="mt-2 text-xs text-green-deep">
+              Sun too low — try near midday.
             </div>
           )}
 
           <div className="mt-3">
-            <label className="flex justify-between text-[11px] font-semibold text-zinc-600">
-              <span>Frame offset from shadow</span>
-              <span className="font-mono">
-                Result Azimuth: {shadowComputedAzimuth}°
+            <label className="flex justify-between text-[11px] font-semibold text-muted">
+              <span>Frame vs shadow</span>
+              <span className="tabular-nums">
+                = {shadowComputedAzimuth}°
               </span>
             </label>
             <input
@@ -271,14 +251,14 @@ export function WelderHelper({
               step={1}
               value={shadowOffsetDeg}
               onChange={(e) => setShadowOffsetDeg(Number(e.target.value))}
-              className="mt-1 w-full accent-amber-600"
+              className="mt-1 w-full"
             />
           </div>
 
           {compassHeading !== null && (
-            <div className="mt-2 flex items-center justify-between text-[11px] text-zinc-500">
+            <div className="mt-2 flex items-center justify-between text-[11px] text-muted">
               <span className="flex items-center gap-1">
-                <Compass className="h-3 w-3" /> Raw phone compass: {compassHeading}°
+                <Compass className="h-3 w-3" /> Compass {compassHeading}°
               </span>
               <button
                 type="button"
@@ -293,12 +273,11 @@ export function WelderHelper({
       </div>
 
       {frame && (
-        <div className="mt-3 flex flex-wrap items-center justify-between gap-2 rounded-xl bg-emerald-50 px-3 py-2 text-xs text-emerald-900">
+        <div className="mt-3 flex flex-wrap items-center justify-between gap-2 rounded-2xl bg-emerald-50 px-3 py-2 text-xs text-emerald-900">
           <span className="font-semibold">
-            Saved Frame Check: Tilt {frame.tiltDeg}° · Azimuth {frame.azimuthDeg ?? "—"}° (
-            {frame.azimuthMethod})
+            Saved · {frame.tiltDeg}° tilt · {frame.azimuthDeg ?? "—"}° facing
           </span>
-          <span className="font-mono text-[11px]">
+          <span className="tabular-nums text-[11px]">
             {frame.tiltStdDevDeg !== undefined ? `σ=${frame.tiltStdDevDeg}°` : ""}
           </span>
         </div>
