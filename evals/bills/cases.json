@@ -1,0 +1,22 @@
+[
+  {
+    "name": "clean IESCO single-phase",
+    "raw": { "disco": "IESCO", "billingMonth": "2026-10", "tariffCode": "A-1a(01)", "tariffCategory": "residential_unprotected", "phase": "single", "sanctionedLoadKw": 4, "currentUnits": 340, "amountPayablePkr": 14600, "referenceLast4": "14 21234 5678901", "history": [{"month":"2026-05","units":620},{"month":"2026-06","units":780},{"month":"2026-07","units":760},{"month":"2026-08","units":720},{"month":"2026-09","units":560},{"month":"2025-11","units":230},{"month":"2025-12","units":240},{"month":"2026-01","units":230},{"month":"2026-02","units":205},{"month":"2026-03","units":230},{"month":"2026-04","units":380}], "existingNetMetering": false, "fieldConfidence": {"phase":0.95,"sanctionedLoadKw":0.9,"currentUnits":0.97,"tariffCategory":0.9}, "unreadableFields": [], "notes": [] },
+    "expect": { "needsConfirmation": [], "referenceLast4": "8901", "checkStatus": ["ok", "low_confidence"], "historyMonths": 11 }
+  },
+  {
+    "name": "blurry folded bill: phase unreadable, sanctioned load low confidence",
+    "raw": { "disco": "LESCO", "billingMonth": "2026-10", "tariffCategory": "unknown", "phase": "unknown", "sanctionedLoadKw": 5, "currentUnits": 410, "amountPayablePkr": null, "history": [{"month":"2026-08","units":900},{"month":"2026-09","units":null}], "fieldConfidence": {"phase":0.1,"sanctionedLoadKw":0.4,"currentUnits":0.85}, "unreadableFields": ["phase","history"], "notes": ["fold across history table"] },
+    "expect": { "needsConfirmation": ["phase", "sanctionedLoadKw", "tariffCategory", "history"], "checkStatus": ["not_checkable", "low_confidence"], "historyMonths": 1 }
+  },
+  {
+    "name": "model returns garbage values that must be rejected",
+    "raw": { "disco": "KE", "billingMonth": "Oct-2026", "phase": "two", "sanctionedLoadKw": 9000, "currentUnits": -5, "history": [{"month":"2026-13","units":100},{"month":"2026-09","units":99999}], "fieldConfidence": {}, "unreadableFields": [] },
+    "expect": { "needsConfirmation": ["phase", "sanctionedLoadKw", "currentUnits", "tariffCategory", "history"], "historyMonths": 0, "billNull": true }
+  },
+  {
+    "name": "KE TOU bill with peak/off-peak mismatch",
+    "raw": { "disco": "KE", "billingMonth": "2026-10", "tariffCategory": "residential_tou", "phase": "three", "sanctionedLoadKw": 10, "currentUnits": 900, "peakUnits": 200, "offPeakUnits": 600, "amountPayablePkr": 52000, "history": [{"month":"2026-04","units":700},{"month":"2026-05","units":1100},{"month":"2026-06","units":1300},{"month":"2026-07","units":1250},{"month":"2026-08","units":1200},{"month":"2026-09","units":1000}], "fieldConfidence": {"phase":0.9,"sanctionedLoadKw":0.9,"currentUnits":0.9,"tariffCategory":0.9}, "unreadableFields": [] },
+    "expect": { "needsConfirmation": [], "checkStatus": ["low_confidence", "mismatch"], "historyMonths": 6, "checkIssueMatches": "peak \\+ off-peak" }
+  }
+]
