@@ -12,7 +12,7 @@ export function AuditClientLoader({ id }: { id: string }) {
     let active = true;
     fetch(`/api/audit/${encodeURIComponent(id)}`)
       .then(async (r) => {
-        if (!r.ok) throw new Error(`Audit not found (HTTP ${r.status})`);
+        if (!r.ok) throw new Error("Audit not found");
         return (await r.json()) as AuditRecord;
       })
       .then((data) => {
@@ -26,28 +26,8 @@ export function AuditClientLoader({ id }: { id: string }) {
     };
   }, [id]);
 
-  if (error) {
-    return (
-      <div className="rounded-2xl border border-red-200 bg-red-50 p-6 text-xs text-red-900">
-        {error}
-      </div>
-    );
-  }
-  if (!record) {
-    return (
-      <div className="rounded-2xl border border-[#E5E1D8] bg-white p-8 text-center text-xs text-zinc-500">
-        Loading audit {id}...
-      </div>
-    );
-  }
-  if (!record.report) {
-    return (
-      <div className="rounded-2xl border border-[#E5E1D8] bg-white p-6 text-xs text-zinc-700">
-        Audit <strong>{record.id}</strong> status: <strong>{record.status}</strong> (no final
-        report yet).
-      </div>
-    );
-  }
-
+  if (error) return <div className="card text-sm text-red-700">{error}</div>;
+  if (!record) return <div className="card shimmer h-64" />;
+  if (!record.report) return <div className="card text-sm text-muted">This audit isn&apos;t finished yet.</div>;
   return <ReportView report={record.report} lang={record.report.language} />;
 }
