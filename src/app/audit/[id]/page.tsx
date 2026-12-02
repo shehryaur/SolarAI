@@ -1,41 +1,30 @@
 import { Suspense } from "react";
 import Link from "next/link";
-import type { AuditRecord } from "@/contracts";
-import { ReportView } from "@/components/ReportView";
+import { ArrowLeft } from "lucide-react";
+import { AuditClientLoader } from "@/components/AuditClientLoader";
+import { Wordmark } from "@/components/ui/Art";
 
-async function AuditDetailContent({ params }: { params: Promise<{ id: string }> }) {
+async function AuditDetail({ params }: { params: Promise<{ id: string }> }) {
   const { id } = await params;
-  // Server-side lookup via relative internal URL fallback or client fetch message
   return <AuditClientLoader id={id} />;
 }
 
 export default function AuditPage({ params }: PageProps<"/audit/[id]">) {
   return (
-    <div className="min-h-screen bg-[#FAF8F4] px-4 py-6">
-      <div className="mx-auto max-w-5xl space-y-4">
-        <div className="flex items-center justify-between no-print">
-          <Link
-            href="/"
-            className="rounded-xl border border-[#E5E1D8] bg-white px-3 py-1.5 text-xs font-bold text-[#0F1E1A] hover:bg-zinc-50"
-          >
-            ← Back to Solar AI
-          </Link>
-        </div>
-        <Suspense
-          fallback={
-            <div className="rounded-2xl border border-[#E5E1D8] bg-white p-8 text-center text-xs text-zinc-500">
-              Loading saved audit report...
-            </div>
-          }
-        >
-          <AuditDetailContent params={params} />
+    <div className="mx-auto min-h-dvh w-full max-w-[480px] px-4 pb-12 pt-[max(1rem,env(safe-area-inset-top))]">
+      <header className="no-print flex items-center justify-between py-3">
+        <Link href="/" aria-label="Home">
+          <Wordmark />
+        </Link>
+        <Link href="/" className="btn-round h-10 w-10" aria-label="Back">
+          <ArrowLeft className="h-4 w-4" />
+        </Link>
+      </header>
+      <main className="pt-4">
+        <Suspense fallback={<div className="card shimmer h-64" />}>
+          <AuditDetail params={params} />
         </Suspense>
-      </div>
+      </main>
     </div>
   );
 }
-
-// Client loader wrapper so /audit/[id] stays compatible with Cache Components and reads live /api/audit/[id]
-import { AuditClientLoader } from "@/components/AuditClientLoader";
-export type { AuditRecord };
-export { ReportView };
