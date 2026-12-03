@@ -24,7 +24,7 @@ import { estimateHeight } from "@/sensors/heightTrig";
 import { getSolarResource } from "@/sources/solar";
 import { getPriceSnapshot, lookupMarket } from "@/sources/market";
 import type { JsonSchema, LlmClient, ToolSpec } from "@/llm";
-import { applyFact, completeSite, missingFactQuestions, setApplianceQuantity } from "./facts";
+import { applyFact, applyQuickBill, completeSite, missingFactQuestions, orderFacts, setApplianceQuantity } from "./facts";
 import { getDemoProfile } from "./demo";
 import type { AuditState } from "./state";
 import { billFieldsNeedingConfirmation, completeBill, readApplianceImages, readBillImages, readQuote, readRoofImages } from "./vision";
@@ -86,7 +86,9 @@ const readBill: ToolDef = {
     const bill = completeBill(x.bill);
     if (bill) {
       s.bill = bill;
-      s.billCheck = checkBill(bill);
+      // Numbers the user typed beat what was read off the photo.
+      applyQuickBill(s, s.billInput);
+      s.billCheck = checkBill(s.bill);
       if (bill.disco && !s.site.disco) s.site.disco = bill.disco;
       s.dirty = true;
     }
@@ -182,7 +184,7 @@ const setFacts: ToolDef = {
     const facts = Array.isArray(a.facts) ? (a.facts as { field: string; value: string | number | boolean }[]) : [];
     const errors: string[] = [];
     const applied: string[] = [];
-    for (const f of facts.slice(0, 20)) {
+    for (const f of orderFacts(facts.slice(0, 20))) {
       const e = applyFact(ctx.state, String(f.field), f.value);
       if (e) errors.push(`${f.field}: ${e}`);
       else applied.push(`${f.field}=${f.value}`);
