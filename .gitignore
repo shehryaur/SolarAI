@@ -42,3 +42,6 @@ next-env.d.ts
 
 # allow committing the example env file
 !.env.example
+
+# local audit store (src/db FileStore)
+/.solar-ai-data/
