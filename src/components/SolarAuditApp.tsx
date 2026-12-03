@@ -9,11 +9,14 @@ import {
   FileText,
   KeyRound,
   LocateFixed,
+  MapPin,
   Minus,
   Plus,
+  RefreshCw,
   Refrigerator,
   RotateCcw,
   Ruler,
+  ShieldAlert,
   X,
   Zap,
 } from "lucide-react";
@@ -41,20 +44,13 @@ import { compressImageFile, type ClientImageAttachment } from "./imageUtils";
 import { BillArt, GeneratorArt, HouseArt, OutageArt, StreetArt, Wordmark, type ShadeLevel } from "./ui/Art";
 import { ArcGauge, Dots, Progress, Sheet, Tile, t } from "./ui/kit";
 
-const CITIES = [
-  { name: "Islamabad", ur: "اسلام آباد", lat: 33.6844, lng: 73.0479 },
-  { name: "Lahore", ur: "لاہور", lat: 31.5204, lng: 74.3587 },
-  { name: "Karachi", ur: "کراچی", lat: 24.8607, lng: 67.0011 },
-  { name: "Multan", ur: "ملتان", lat: 30.1575, lng: 71.5249 },
-  { name: "Peshawar", ur: "پشاور", lat: 34.0151, lng: 71.5249 },
-  { name: "Quetta", ur: "کوئٹہ", lat: 30.1798, lng: 66.975 },
-];
-
-const STEPS = ["welcome", "bill", "city", "outage", "backup", "roof", "extras", "run"] as const;
+const STEPS = ["welcome", "location", "bill", "outage", "backup", "roof", "extras", "run"] as const;
 type Step = (typeof STEPS)[number];
-const QUESTION_STEPS = STEPS.length - 2; // bill..extras
+const QUESTION_STEPS = STEPS.length - 2; // location..extras
 
 type Backup = "none" | "own" | "buying";
+type PermState = "checking" | "prompt" | "granted" | "denied" | "unsupported";
+type GpsTrackState = "idle" | "busy" | "tracking" | "unavailable";
 
 export function SolarAuditApp() {
   const [lang, setLang] = useState<Language>("en");
@@ -64,13 +60,20 @@ export function SolarAuditApp() {
   const [apiKey, setApiKey] = useState("");
   const [sheet, setSheet] = useState<null | "roof" | "quote">(null);
 
-  // Inputs
-  const [demoProfile, setDemoProfile] = useState<string | undefined>(undefined);
-  const [billImages, setBillImages] = useState<ClientImageAttachment[]>([]);
-  const [applianceImages, setApplianceImages] = useState<ClientImageAttachment[]>([]);
+  // Live GPS permission & tracking
+  const [permState, setPermState] = useState<PermState>("checking");
+  const [gpsState, setGpsState] = useState<GpsTrackState>("idle");
+  const [gpsError, setGpsError] = useState<string | null>(null);
   const [location, setLocation] = useState<GeoPoint | undefined>(undefined);
   const [city, setCity] = useState<string | undefined>(undefined);
-  const [gpsState, setGpsState] = useState<"idle" | "busy" | "ok" | "fail">("idle");
+  const [regionLabel, setRegionLabel] = useState<string | undefined>(undefined);
+  const [lastFixAt, setLastFixAt] = useState<number | undefined>(undefined);
+  const watchIdRef = useRef<number | null>(null);
+  const lastGeocodedRef = useRef<{ lat: number; lng: number } | null>(null);
+
+  // Inputs
+  const [billImages, setBillImages] = useState<ClientImageAttachment[]>([]);
+  const [applianceImages, setApplianceImages] = useState<ClientImageAttachment[]>([]);
   const [loadShedding, setLoadShedding] = useState<number | undefined>(undefined);
   const [backup, setBackup] = useState<Backup | undefined>(undefined);
   const [genKva, setGenKva] = useState(5);
@@ -108,34 +111,172 @@ export function SolarAuditApp() {
     document.documentElement.dir = "ltr";
   }, [lang]);
 
-  function pickCity(c: (typeof CITIES)[number]) {
-    setCity(c.name);
-    setLocation({ lat: c.lat, lng: c.lng });
-    setPanelTiltDeg(recommendedPanelTiltDeg(c.lat));
-    setGpsState("idle");
-  }
+  const stopWatching = useCallback(() => {
+    if (watchIdRef.current !== null && typeof navigator !== "undefined" && navigator.geolocation) {
+      navigator.geolocation.clearWatch(watchIdRef.current);
+      watchIdRef.current = null;
+    }
+  }, []);
 
-  function locate() {
-    if (!navigator.geolocation) return setGpsState("fail");
-    setGpsState("busy");
-    navigator.geolocation.getCurrentPosition(
-      (pos) => {
-        const loc = {
-          lat: Math.round(pos.coords.latitude * 10000) / 10000,
-          lng: Math.round(pos.coords.longitude * 10000) / 10000,
-          accuracyM: Math.round(pos.coords.accuracy),
-        };
-        setLocation(loc);
+  const reverseGeocode = useCallback(async (lat: number, lng: number) => {
+    const prev = lastGeocodedRef.current;
+    if (prev && Math.abs(prev.lat - lat) < 0.005 && Math.abs(prev.lng - lng) < 0.005) {
+      return;
+    }
+    lastGeocodedRef.current = { lat, lng };
+    try {
+      const res = await fetch(`/api/geocode?lat=${lat}&lng=${lng}`);
+      if (!res.ok) return;
+      const data = (await res.json()) as { city?: string | null; displayName?: string | null };
+      if (data.city) setCity(data.city);
+      if (data.displayName) setRegionLabel(data.displayName);
+    } catch {
+      // Non-fatal: GPS coordinates are still valid
+    }
+  }, []);
+
+  const handlePosition = useCallback(
+    (pos: GeolocationPosition) => {
+      const loc: GeoPoint = {
+        lat: Math.round(pos.coords.latitude * 10000) / 10000,
+        lng: Math.round(pos.coords.longitude * 10000) / 10000,
+        accuracyM: Math.round(pos.coords.accuracy),
+      };
+      setLocation(loc);
+      setPermState("granted");
+      setGpsState("tracking");
+      setGpsError(null);
+      setLastFixAt(Date.now());
+      setPanelTiltDeg(recommendedPanelTiltDeg(loc.lat));
+      void reverseGeocode(loc.lat, loc.lng);
+    },
+    [reverseGeocode],
+  );
+
+  const handleGeoError = useCallback(
+    (err: GeolocationPositionError) => {
+      if (err.code === 1) {
+        stopWatching();
+        setPermState("denied");
+        setGpsState("idle");
+        setLocation(undefined);
         setCity(undefined);
-        setPanelTiltDeg(recommendedPanelTiltDeg(loc.lat));
-        setGpsState("ok");
-      },
-      () => setGpsState("fail"),
-      { enableHighAccuracy: true, timeout: 8000 },
-    );
+        setRegionLabel(undefined);
+        setGpsError(err.message || "Location permission denied.");
+      } else {
+        setGpsState("unavailable");
+        setGpsError(err.message || "Unable to read GPS signal.");
+      }
+    },
+    [stopWatching],
+  );
+
+  const startTracking = useCallback(async () => {
+    if (typeof navigator === "undefined" || !navigator.geolocation) {
+      setPermState("unsupported");
+      setGpsError("Geolocation is not supported by this browser.");
+      return;
+    }
+
+    if (navigator.permissions?.query) {
+      try {
+        const status = await navigator.permissions.query({ name: "geolocation" });
+        setPermState(status.state);
+        if (status.state === "denied") {
+          stopWatching();
+          setGpsState("idle");
+          setGpsError("Location permission is blocked in your browser settings.");
+          return;
+        }
+      } catch {
+        // Continue to direct geolocation call
+      }
+    }
+
+    setGpsState("busy");
+    setGpsError(null);
+
+    navigator.geolocation.getCurrentPosition(handlePosition, handleGeoError, {
+      enableHighAccuracy: true,
+      timeout: 12000,
+      maximumAge: 10000,
+    });
+
+    if (watchIdRef.current === null) {
+      watchIdRef.current = navigator.geolocation.watchPosition(handlePosition, handleGeoError, {
+        enableHighAccuracy: true,
+        timeout: 15000,
+        maximumAge: 10000,
+      });
+    }
+  }, [handleGeoError, handlePosition, stopWatching]);
+
+  // Monitor browser geolocation permission state & start live tracking automatically when granted
+  useEffect(() => {
+    if (typeof navigator === "undefined" || !navigator.geolocation) {
+      queueMicrotask(() => setPermState("unsupported"));
+      return;
+    }
+
+    let active = true;
+    let permStatus: PermissionStatus | null = null;
+
+    const onPermChange = () => {
+      if (!active || !permStatus) return;
+      setPermState(permStatus.state);
+      if (permStatus.state === "granted") {
+        void startTracking();
+      } else if (permStatus.state === "denied") {
+        stopWatching();
+        setGpsState("idle");
+        setLocation(undefined);
+        setCity(undefined);
+        setRegionLabel(undefined);
+      }
+    };
+
+    if (navigator.permissions?.query) {
+      navigator.permissions
+        .query({ name: "geolocation" })
+        .then((status) => {
+          if (!active) return;
+          permStatus = status;
+          setPermState(status.state);
+          status.addEventListener("change", onPermChange);
+          if (status.state === "granted") {
+            void startTracking();
+          }
+        })
+        .catch(() => {
+          if (active) setPermState("prompt");
+        });
+    } else {
+      queueMicrotask(() => {
+        if (active) setPermState("prompt");
+      });
+    }
+
+    return () => {
+      active = false;
+      permStatus?.removeEventListener("change", onPermChange);
+      stopWatching();
+    };
+  }, [startTracking, stopWatching]);
+
+  function handleGetStarted() {
+    if (permState !== "granted" || !location) {
+      void startTracking();
+    }
+    go("location");
   }
 
-  async function addImages(files: FileList | null, label: string, cur: ClientImageAttachment[], set: (n: ClientImageAttachment[]) => void, max: number) {
+  async function addImages(
+    files: FileList | null,
+    label: string,
+    cur: ClientImageAttachment[],
+    set: (n: ClientImageAttachment[]) => void,
+    max: number,
+  ) {
     if (!files) return;
     const added: ClientImageAttachment[] = [];
     for (const f of Array.from(files).slice(0, max - cur.length)) {
@@ -146,7 +287,6 @@ export function SolarAuditApp() {
       }
     }
     set([...cur, ...added].slice(0, max));
-    if (added.length) setDemoProfile(undefined);
   }
 
   const consume = useCallback(async (res: Response) => {
@@ -203,7 +343,13 @@ export function SolarAuditApp() {
     return h;
   }
 
-  async function runAudit(override?: { demo?: "islamabad_home" | "lahore_3phase" }) {
+  async function runAudit() {
+    if (!location) {
+      void startTracking();
+      go("location");
+      return;
+    }
+
     abortRef.current?.abort();
     const ac = new AbortController();
     abortRef.current = ac;
@@ -214,43 +360,38 @@ export function SolarAuditApp() {
     setStreamError(null);
     go("run");
 
-    const demo = override?.demo;
     const shadeNote = shade && shade !== "unknown" ? `Roof shade (owner's estimate): ${shade}.` : "";
-    const input: AuditInput = demo
-      ? // The server's demo profile supplies the bill, site, obstacles and quote.
-        { language: lang, billImages: [], applianceImages: [], quoteImages: [], obstacles: [], site: {}, demoProfile: demo }
-      : {
-          language: lang,
-          billImages: billImages.map(({ mimeType, base64, label }) => ({ mimeType, base64, label })),
-          applianceImages: applianceImages.map(({ mimeType, base64, label }) => ({ mimeType, base64, label })),
-          quoteImages: quoteImages.map(({ mimeType, base64, label }) => ({ mimeType, base64, label })),
-          quoteText: quoteText.trim() || undefined,
-          site: {
-            location,
-            city,
-            roofType,
-            panelTiltDeg,
-            panelAzimuthDeg,
-            structureHeightM,
-            loadSheddingHoursPerDay: loadShedding,
-            generator:
-              backup === "own" || backup === "buying"
-                ? {
-                    kva: genKva,
-                    fuel: genFuel,
-                    litresPerHour: Math.max(0.8, Math.round(genKva * 0.35 * 10) / 10),
-                    fuelPricePkrPerLitre: genFuel === "diesel" ? 265 : 255,
-                    maintenancePkrPerYear: 15000,
-                    owned: backup === "own",
-                    purchasePkr: backup === "own" ? undefined : 240000,
-                  }
-                : undefined,
-          },
-          obstacles,
-          frame,
-          notes: [notes.trim(), shadeNote].filter(Boolean).join("\n") || undefined,
-          demoProfile,
-        };
+    const input: AuditInput = {
+      language: lang,
+      billImages: billImages.map(({ mimeType, base64, label }) => ({ mimeType, base64, label })),
+      applianceImages: applianceImages.map(({ mimeType, base64, label }) => ({ mimeType, base64, label })),
+      quoteImages: quoteImages.map(({ mimeType, base64, label }) => ({ mimeType, base64, label })),
+      quoteText: quoteText.trim() || undefined,
+      site: {
+        location,
+        city,
+        roofType,
+        panelTiltDeg,
+        panelAzimuthDeg,
+        structureHeightM,
+        loadSheddingHoursPerDay: loadShedding,
+        generator:
+          backup === "own" || backup === "buying"
+            ? {
+                kva: genKva,
+                fuel: genFuel,
+                litresPerHour: Math.max(0.8, Math.round(genKva * 0.35 * 10) / 10),
+                fuelPricePkrPerLitre: genFuel === "diesel" ? 265 : 255,
+                maintenancePkrPerYear: 15000,
+                owned: backup === "own",
+                purchasePkr: backup === "own" ? undefined : 240000,
+              }
+            : undefined,
+      },
+      obstacles,
+      frame,
+      notes: [notes.trim(), shadeNote].filter(Boolean).join("\n") || undefined,
+    };
 
     try {
       const res = await fetch("/api/agent", { method: "POST", headers: headers(), body: JSON.stringify({ input }), signal: ac.signal });
@@ -291,14 +432,15 @@ export function SolarAuditApp() {
     if (!auditId) return;
     const url = `${window.location.origin}/audit/${auditId}`;
     try {
-      if (navigator.share) await navigator.share({ title: "Solar audit", url });
+      if (navigator.share) await navigator.share({ title: "Solar AI audit", url });
       else await navigator.clipboard.writeText(url);
     } catch {
       /* user cancelled */
     }
   }
 
-  const isQuestion = stepIdx >= 1 && stepIdx <= QUESTION_STEPS;
+  const locationGateBlocking = step !== "welcome" && (permState !== "granted" || !location);
+  const isQuestion = !locationGateBlocking && stepIdx >= 1 && stepIdx <= QUESTION_STEPS;
   const ur = lang === "ur";
 
   return (
@@ -309,6 +451,12 @@ export function SolarAuditApp() {
           <Wordmark />
         </button>
         <div className="flex items-center gap-2">
+          {location && (
+            <span className="hidden items-center gap-1.5 rounded-full bg-card px-2.5 py-1 text-[11px] font-medium text-green-deep sm:inline-flex">
+              <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-green-deep" />
+              {city ?? `${location.lat.toFixed(2)}, ${location.lng.toFixed(2)}`}
+            </span>
+          )}
           <button type="button" onClick={() => setLang((l) => (l === "en" ? "ur" : "en"))} className="btn-sm bg-card" aria-label="Switch language">
             {ur ? "EN" : "اردو"}
           </button>
@@ -325,7 +473,7 @@ export function SolarAuditApp() {
         </div>
       )}
 
-      <main key={step} className="flex-1 pb-36 pt-6">
+      <main key={locationGateBlocking ? `gate-${permState}` : step} className="flex-1 pb-36 pt-6">
         {/* ── Welcome ── */}
         {step === "welcome" && (
           <section className="flex min-h-[calc(100dvh-9rem)] flex-col">
@@ -336,24 +484,95 @@ export function SolarAuditApp() {
               {t(lang, "Get the right solar for your home", "اپنے گھر کے لیے صحیح سولر")}
             </h1>
             <div className="rise-3 mt-8 space-y-3">
-              <button type="button" className="btn w-full" onClick={next}>
+              <button type="button" className="btn w-full" onClick={handleGetStarted}>
                 {t(lang, "Get started", "شروع کریں")} <ArrowRight className="h-4 w-4" />
               </button>
               <div className="flex items-center justify-center gap-2 text-xs text-muted">
-                <span>{t(lang, "Try a demo:", "ڈیمو:")}</span>
-                <button type="button" className="btn-sm bg-card" onClick={() => runAudit({ demo: "islamabad_home" })}>
-                  {t(lang, "Islamabad", "اسلام آباد")}
-                </button>
-                <button type="button" className="btn-sm bg-card" onClick={() => runAudit({ demo: "lahore_3phase" })}>
-                  {t(lang, "Lahore", "لاہور")}
-                </button>
+                <LocateFixed className={`h-3.5 w-3.5 ${location ? "text-green-deep" : ""}`} />
+                {location
+                  ? t(
+                      lang,
+                      `Tracking live location: ${regionLabel ?? `${location.lat.toFixed(4)}, ${location.lng.toFixed(4)}`}`,
+                      `لائیو مقام: ${regionLabel ?? `${location.lat.toFixed(4)}, ${location.lng.toFixed(4)}`}`,
+                    )
+                  : permState === "denied"
+                    ? t(lang, "Location permission required to continue", "جاری رکھنے کے لیے لوکیشن کی اجازت دیں")
+                    : t(lang, "Uses live GPS, sun data & market prices", "لائیو جی پی ایس، سورج اور مارکیٹ ڈیٹا")}
               </div>
             </div>
           </section>
         )}
 
+        {/* ── Mandatory Allow Location Gate ── */}
+        {locationGateBlocking && (
+          <LocationGateScreen
+            lang={lang}
+            permState={permState}
+            gpsState={gpsState}
+            gpsError={gpsError}
+            onAllow={() => void startTracking()}
+            onBack={() => go("welcome")}
+          />
+        )}
+
+        {/* ── Live Tracked Location ── */}
+        {!locationGateBlocking && step === "location" && location && (
+          <StepBody title={t(lang, "Live location tracked", "آپ کا لائیو مقام")} art={<StreetArt className="h-36" />}>
+            <div className="card space-y-4">
+              <div className="flex items-start justify-between gap-3">
+                <div className="flex items-start gap-3">
+                  <span className="mt-0.5 flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-green-soft text-green-deep">
+                    <MapPin className="h-5 w-5" />
+                  </span>
+                  <div>
+                    <div className="flex items-center gap-2">
+                      <span className="inline-flex items-center gap-1.5 rounded-full bg-green-soft px-2.5 py-0.5 text-[11px] font-semibold text-green-deep">
+                        <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-green-deep" />
+                        {gpsState === "busy" ? t(lang, "Updating GPS…", "اپڈیٹ ہو رہا ہے…") : t(lang, "Tracking live", "لائیو ٹریکنگ")}
+                      </span>
+                    </div>
+                    <h2 className="mt-2 text-lg font-semibold text-ink">
+                      {regionLabel ?? city ?? t(lang, "Detecting city name…", "شہر تلاش کیا جا رہا ہے…")}
+                    </h2>
+                    <p className="mt-0.5 tabular-nums text-xs text-muted">
+                      {location.lat.toFixed(4)}, {location.lng.toFixed(4)}
+                      {location.accuracyM !== undefined ? ` · ±${location.accuracyM} m` : ""}
+                      {lastFixAt ? ` · ${new Date(lastFixAt).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}` : ""}
+                    </p>
+                  </div>
+                </div>
+              </div>
+
+              <div className="grid grid-cols-2 gap-2 text-xs">
+                <div className="rounded-2xl bg-soft px-3 py-2.5">
+                  <div className="text-muted">{t(lang, "Recommended tilt", "تجویز کردہ جھکاؤ")}</div>
+                  <div className="mt-0.5 text-sm font-semibold tabular-nums text-ink">{panelTiltDeg}°</div>
+                </div>
+                <div className="rounded-2xl bg-soft px-3 py-2.5">
+                  <div className="text-muted">{t(lang, "Market search area", "مارکیٹ علاقہ")}</div>
+                  <div className="mt-0.5 truncate text-sm font-semibold text-ink">
+                    {city ?? t(lang, "Pakistan live", "پاکستان لائیو")}
+                  </div>
+                </div>
+              </div>
+
+              <button
+                type="button"
+                onClick={() => void startTracking()}
+                disabled={gpsState === "busy"}
+                className="btn-sm w-full justify-center bg-soft py-2.5"
+              >
+                <RefreshCw className={`h-3.5 w-3.5 ${gpsState === "busy" ? "animate-spin" : ""}`} />
+                {gpsState === "busy"
+                  ? t(lang, "Refreshing GPS…", "ریفریش ہو رہا ہے…")
+                  : t(lang, "Update live location", "مقام اپڈیٹ کریں")}
+              </button>
+            </div>
+          </StepBody>
+        )}
+
         {/* ── Bill ── */}
-        {step === "bill" && (
+        {!locationGateBlocking && step === "bill" && (
           <StepBody title={t(lang, "Snap your electricity bill", "اپنے بجلی کے بل کی تصویر لیں")} art={<BillArt className="h-40" />}>
             <PhotoPicker
               images={billImages}
@@ -366,31 +585,8 @@ export function SolarAuditApp() {
           </StepBody>
         )}
 
-        {/* ── City ── */}
-        {step === "city" && (
-          <StepBody title={t(lang, "Where is your home?", "آپ کا گھر کہاں ہے؟")} art={<StreetArt className="h-36" />}>
-            <Tile on={gpsState === "ok"} onClick={locate} className="w-full flex-row py-4">
-              <LocateFixed className={`h-5 w-5 ${gpsState === "busy" ? "animate-pulse" : ""}`} />
-              {gpsState === "busy"
-                ? t(lang, "Locating…", "تلاش…")
-                : gpsState === "ok"
-                  ? t(lang, "Using my location", "میرا مقام")
-                  : gpsState === "fail"
-                    ? t(lang, "Location off — pick a city", "شہر منتخب کریں")
-                    : t(lang, "Use my location", "میرا مقام استعمال کریں")}
-            </Tile>
-            <div className="mt-3 grid grid-cols-2 gap-3">
-              {CITIES.map((c) => (
-                <Tile key={c.name} on={city === c.name} onClick={() => pickCity(c)} className="py-5">
-                  {ur ? c.ur : c.name}
-                </Tile>
-              ))}
-            </div>
-          </StepBody>
-        )}
-
         {/* ── Outage ── */}
-        {step === "outage" && (
+        {!locationGateBlocking && step === "outage" && (
           <StepBody title={t(lang, "Hours without power each day?", "روزانہ کتنے گھنٹے بجلی نہیں ہوتی؟")}>
             <div className="card pt-6">
               <ArcGauge value={loadShedding ?? 0} min={0} max={16} step={1} onChange={setLoadShedding} minLabel="0h" maxLabel="16h" ariaLabel="Load-shedding hours per day">
@@ -416,7 +612,7 @@ export function SolarAuditApp() {
         )}
 
         {/* ── Backup ── */}
-        {step === "backup" && (
+        {!locationGateBlocking && step === "backup" && (
           <StepBody title={t(lang, "Any backup power now?", "کوئی بیک اپ بجلی ہے؟")} art={<GeneratorArt className="h-32" />}>
             <div className="grid grid-cols-3 gap-3">
               {(
@@ -458,7 +654,7 @@ export function SolarAuditApp() {
         )}
 
         {/* ── Roof ── */}
-        {step === "roof" && (
+        {!locationGateBlocking && step === "roof" && (
           <StepBody title={t(lang, "Does your roof get sunlight?", "کیا چھت پر دھوپ آتی ہے؟")}>
             <div className="grid grid-cols-2 gap-3">
               {(
@@ -505,7 +701,7 @@ export function SolarAuditApp() {
         )}
 
         {/* ── Extras ── */}
-        {step === "extras" && (
+        {!locationGateBlocking && step === "extras" && (
           <StepBody title={t(lang, "Anything else?", "کچھ اور؟")}>
             <div className="grid grid-cols-2 gap-3">
               <label className="tile cursor-pointer py-6">
@@ -516,7 +712,7 @@ export function SolarAuditApp() {
               </label>
               <button type="button" className="tile py-6" data-on={!!(quoteText.trim() || quoteImages.length)} onClick={() => setSheet("quote")}>
                 <FileText className="h-6 w-6" />
-                {t(lang, "Installer quote", "انسٹالر کوٹیشن")}
+                {t(lang, "Quote & live prices", "کوٹیشن اور لائیو ریٹ")}
               </button>
             </div>
             {applianceImages.length > 0 && (
@@ -533,7 +729,7 @@ export function SolarAuditApp() {
         )}
 
         {/* ── Run / Result ── */}
-        {step === "run" &&
+        {!locationGateBlocking && step === "run" &&
           (report && !running && questions.length === 0 ? (
             <ReportView report={report} lang={lang} onShare={auditId ? share : undefined} />
           ) : (
@@ -563,7 +759,7 @@ export function SolarAuditApp() {
         </nav>
       )}
 
-      {step === "run" && report && !running && (
+      {!locationGateBlocking && step === "run" && report && !running && (
         <nav className="no-print fixed inset-x-0 bottom-0 z-20 bg-gradient-to-t from-bg via-bg to-bg/0 pb-[max(1rem,env(safe-area-inset-bottom))] pt-6">
           <div className="mx-auto flex max-w-[480px] items-center gap-2 px-4">
             <button type="button" onClick={restart} className="btn-round" aria-label="Start over">
@@ -573,7 +769,7 @@ export function SolarAuditApp() {
               <Ruler className="h-4 w-4" /> {t(lang, "Roof", "چھت")}
             </button>
             <button type="button" onClick={() => setSheet("quote")} className="btn flex-1 px-4">
-              <FileText className="h-4 w-4" /> {t(lang, "Quote", "کوٹیشن")}
+              <FileText className="h-4 w-4" /> {t(lang, "Quote & Prices", "کوٹیشن")}
             </button>
           </div>
         </nav>
@@ -603,13 +799,14 @@ export function SolarAuditApp() {
         />
       </Sheet>
 
-      <Sheet open={sheet === "quote"} onClose={() => setSheet(null)} title={t(lang, "Check a quote", "کوٹیشن چیک کریں")}>
+      <Sheet open={sheet === "quote"} onClose={() => setSheet(null)} title={t(lang, "Quote & live market prices", "کوٹیشن اور لائیو مارکیٹ")}>
         <QuoteAuditorPanel
           quoteText={quoteText}
           onQuoteTextChange={setQuoteText}
           quoteImages={quoteImages}
           onQuoteImagesChange={setQuoteImages}
           design={report?.design}
+          city={city}
           provider={provider}
           apiKey={apiKey}
           lang={lang}
@@ -618,6 +815,105 @@ export function SolarAuditApp() {
 
       <ByokSettingsModal open={byokOpen} onClose={() => setByokOpen(false)} provider={provider} onProviderChange={setProvider} apiKey={apiKey} onApiKeyChange={setApiKey} lang={lang} />
     </div>
+  );
+}
+
+function LocationGateScreen({
+  lang,
+  permState,
+  gpsState,
+  gpsError,
+  onAllow,
+  onBack,
+}: {
+  lang: Language;
+  permState: PermState;
+  gpsState: GpsTrackState;
+  gpsError: string | null;
+  onAllow: () => void;
+  onBack: () => void;
+}) {
+  const denied = permState === "denied";
+  const unsupported = permState === "unsupported";
+  const busy = gpsState === "busy" || permState === "checking";
+
+  return (
+    <section className="rise flex min-h-[calc(100dvh-11rem)] flex-col justify-center">
+      <div className="card space-y-5 p-6 text-center">
+        <div
+          className={`mx-auto flex h-16 w-16 items-center justify-center rounded-full ${
+            denied || unsupported ? "bg-red-50 text-red-600" : "bg-green-soft text-green-deep"
+          }`}
+        >
+          {denied || unsupported ? (
+            <ShieldAlert className="h-8 w-8" />
+          ) : (
+            <LocateFixed className={`h-8 w-8 ${busy ? "animate-pulse" : ""}`} />
+          )}
+        </div>
+
+        <div className="space-y-2">
+          <h1 className="text-[26px] font-semibold leading-tight tracking-tight text-ink">
+            {denied
+              ? t(lang, "Allow location access", "لوکیشن کی اجازت دیں")
+              : unsupported
+                ? t(lang, "Location unavailable", "لوکیشن دستیاب نہیں")
+                : busy
+                  ? t(lang, "Tracking your location…", "آپ کا مقام تلاش ہو رہا ہے…")
+                  : t(lang, "Turn on live location", "لائیو لوکیشن آن کریں")}
+          </h1>
+          <p className="text-sm leading-relaxed text-muted">
+            {denied
+              ? t(
+                  lang,
+                  "Location access is blocked. Solar AI requires live GPS tracking to measure sunlight for your roof, calculate optimal panel tilt, and check local Facebook Marketplace, OLX & Daraz prices.",
+                  "لوکیشن کی اجازت بند ہے۔ سولر اے آئی کو آپ کی چھت کی دھوپ، پینل کے زاویے اور مقامی فیس بک مارکیٹ پلیس، او ایل ایکس اور دراز کے ریٹ چیک کرنے کے لیے لائیو لوکیشن درکار ہے۔",
+                )
+              : t(
+                  lang,
+                  "Solar AI tracks your live GPS location to fetch real NASA sunlight hours, panel tilt, and local marketplace prices — nothing is hardcoded.",
+                  "سولر اے آئی اصل ناسا دھوپ کا ڈیٹا، پینل کا زاویہ اور مقامی مارکیٹ کی قیمتیں لانے کے لیے آپ کی لائیو لوکیشن ٹریک کرتا ہے۔",
+                )}
+          </p>
+        </div>
+
+        {(denied || gpsError) && (
+          <div className="rounded-2xl bg-soft p-4 text-left text-xs text-ink space-y-1.5">
+            {denied && (
+              <>
+                <div className="font-semibold">
+                  {t(lang, "How to enable location:", "لوکیشن آن کرنے کا طریقہ:")}
+                </div>
+                <ol className="list-decimal space-y-1 pl-4 text-muted">
+                  <li>{t(lang, "Click the lock / site settings icon in your browser address bar.", "براؤزر کے ایڈریس بار میں لاک یا سیٹنگز آئیکن پر کلک کریں۔")}</li>
+                  <li>{t(lang, "Change Location permission to Allow.", "Location کی اجازت کو Allow پر سیٹ کریں۔")}</li>
+                  <li>{t(lang, "Tap Check again below.", "نیچے دوبارہ چیک کریں پر کلک کریں۔")}</li>
+                </ol>
+              </>
+            )}
+            {gpsError && (
+              <div className="text-red-700">{gpsError}</div>
+            )}
+          </div>
+        )}
+
+        <div className="space-y-2 pt-1">
+          {!unsupported && (
+            <button type="button" onClick={onAllow} disabled={busy} className="btn w-full">
+              <LocateFixed className="h-4 w-4" />
+              {busy
+                ? t(lang, "Waiting for permission…", "اجازت کا انتظار…")
+                : denied || gpsState === "unavailable"
+                  ? t(lang, "Check again & allow location", "دوبارہ چیک کریں")
+                  : t(lang, "Allow location", "لوکیشن کی اجازت دیں")}
+            </button>
+          )}
+          <button type="button" onClick={onBack} className="btn-sm w-full justify-center bg-soft py-2.5 text-muted">
+            <ArrowLeft className="h-3.5 w-3.5" /> {t(lang, "Back", "واپس")}
+          </button>
+        </div>
+      </div>
+    </section>
   );
 }
 
