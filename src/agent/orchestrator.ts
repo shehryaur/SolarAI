@@ -15,6 +15,7 @@ import {
   type AnswerValue,
   type AuditRecord,
   type ImageInput,
+  type LookupMarket,
   type Msg,
 } from "@/contracts";
 import { hasErrors, verifyReport } from "@/engine/verify";
@@ -25,7 +26,7 @@ import { applyFact, missingFactQuestions } from "./facts";
 import { SYSTEM_PROMPT, stateBriefing } from "./prompts";
 import { assembleReport, templateSummary } from "./report";
 import { newState, type AuditState } from "./state";
-import { toolByName, TOOLS, type ToolContext, type ToolOutcome } from "./tools";
+import { marketQueriesFor, marketTool, toolByName, TOOLS, type ToolContext, type ToolOutcome } from "./tools";
 
 const MAX_LLM_TURNS = 16;
 const MAX_TOOL_CALLS_PER_TURN = 8;
@@ -39,11 +40,13 @@ export interface RunOptions {
   now?: () => Date;
   newId?: () => string;
   signal?: AbortSignal;
+  /** Override the live marketplace lookup (tests, offline demos). */
+  lookupMarket?: LookupMarket;
 }
 
 const FINALIZE: ToolSpec = {
   name: "finalize_report",
-  description: "Finish: submit the household summary. The verifier checks every number against the computed results; fix and resubmit if rejected.",
+  description: "Finish: submit a ONE-sentence headline (summary_en ≤120 chars, summary_ur ≤160 chars). The verifier checks length and every number against the computed results; fix and resubmit if rejected.",
   parameters: {
     type: "object",
     properties: { summary_en: { type: "string" }, summary_ur: { type: "string" } },
@@ -62,7 +65,7 @@ export async function* runAgent(req: AgentRequest, opts: RunOptions): AsyncGener
 
   // ── load or create state ──
   let state: AuditState;
-  let images: ToolContext["images"] = { bill: [], appliances: [], quote: [] };
+  let images: ToolContext["images"] = { bill: [], appliances: [], quote: [], roof: [] };
   let record: AuditRecord;
   let answers: Record<string, AnswerValue> | undefined;
 
@@ -71,7 +74,7 @@ export async function* runAgent(req: AgentRequest, opts: RunOptions): AsyncGener
     const id = (opts.newId ?? (() => crypto.randomUUID()))();
     state = newState(id, iso(), input.language, opts.provider);
     seedState(state, input);
-    images = { bill: input.billImages, appliances: input.applianceImages, quote: input.quoteImages };
+    images = { bill: input.billImages, appliances: input.applianceImages, quote: input.quoteImages, roof: input.roofImages };
     record = { id, createdAt: state.createdAt, updatedAt: state.createdAt, status: "running", pendingQuestions: [], events: [] };
   } else {
     const prev = await opts.store.getState(req.auditId);
@@ -102,7 +105,7 @@ export async function* runAgent(req: AgentRequest, opts: RunOptions): AsyncGener
 
   yield emit({ type: "started", auditId: state.id, provider: opts.provider });
 
-  const ctx: ToolContext = { state, llm: opts.llm, images, signal: opts.signal };
+  const ctx: ToolContext = { state, llm: opts.llm, images, signal: opts.signal, lookupMarket: opts.lookupMarket };
   let outcome: "complete" | "awaiting_user" | "failed" = "failed";
   let finalReport: AuditReport | undefined;
   let pending: AgentQuestion[] = [];
@@ -124,7 +127,32 @@ export async function* runAgent(req: AgentRequest, opts: RunOptions): AsyncGener
     }
     for (const ev of res.events ?? []) yield emit(ev);
     yield emit({ type: "tool_result", callId: call.id, tool: call.name, ok: res.ok, summary: res.summary, durationMs: Date.now() - t0, output: res.output });
+    // Every sized design gets priced on the live marketplaces, whichever planner is driving.
+    if (call.name === "run_scenarios" && res.ok) {
+      const checked = yield* autoMarket();
+      if (checked.length) res = { ...res, output: { ...(res.output as object), marketChecked: checked } };
+    }
     return res;
+  }
+
+  /** Price the recommended design's panels / inverter / battery on FB Marketplace, OLX and Daraz (in parallel). */
+  async function* autoMarket(): AsyncGenerator<AgentEvent, string[]> {
+    const d = state.design;
+    if (!d) return [];
+    const key = `${d.panelWatt}x${d.panelCount}|${d.inverterType}${d.inverterKw}|${d.batteryChemistry}${d.batteryKwhNominal}`;
+    if (state.marketFor === key) return [];
+    state.marketFor = key;
+    const queries = marketQueriesFor(d);
+    const ids = queries.map((_, i) => `auto-market-${round}-${i}`);
+    for (const [i, q] of queries.entries()) yield emit({ type: "tool_call", callId: ids[i], tool: marketTool.name, input: q });
+    const t0 = Date.now();
+    const results = await Promise.all(
+      queries.map((q) => marketTool.run(q, ctx).catch((e: Error): ToolOutcome => ({ ok: false, summary: `lookup_market failed: ${e.message}`, output: null }))),
+    );
+    for (const [i, r] of results.entries()) {
+      yield emit({ type: "tool_result", callId: ids[i], tool: marketTool.name, ok: r.ok, summary: r.summary, durationMs: Date.now() - t0, output: r.output });
+    }
+    return results.map((r) => r.summary);
   }
 
   let round = 1;
@@ -137,13 +165,13 @@ export async function* runAgent(req: AgentRequest, opts: RunOptions): AsyncGener
     if (typeof body === "string") return { ok: false, summary: `Cannot finalize: ${body}`, output: { error: body } };
     let issues = verifyReport(body);
     const events: AgentEvent[] = [{ type: "verifier", round: r, passed: !hasErrors(issues), issues }];
-    const summaryErrors = issues.filter((i) => i.code === "UNGROUNDED_NUMBER");
+    const summaryErrors = issues.filter((i) => i.code === "UNGROUNDED_NUMBER" || i.code === "SUMMARY_TOO_LONG");
     let final = body;
     if (summaryErrors.length) {
       if (r < MAX_SUMMARY_ROUNDS && opts.llm) {
         return {
           ok: false,
-          summary: `Verifier rejected the summary: ${summaryErrors.length} number(s) not found in results`,
+          summary: `Verifier rejected the summary: ${summaryErrors.map((i) => i.code).join(", ")}`,
           output: { rejected: summaryErrors.map((i) => i.message), availableNumbers: keyNumbers(state) },
           events,
         };
@@ -229,7 +257,7 @@ export async function* runAgent(req: AgentRequest, opts: RunOptions): AsyncGener
     const tools: ToolSpec[] = [...TOOLS.map(({ name, description, parameters }) => ({ name, description, parameters })), FINALIZE];
     const session: ChatSession = llm.startSession({ system: SYSTEM_PROMPT, tools });
     let turn = await session.send([
-      { type: "text", text: stateBriefing(state, { bill: images.bill.length, appliances: images.appliances.length, quote: images.quote.length }, ans) },
+      { type: "text", text: stateBriefing(state, { bill: images.bill.length, appliances: images.appliances.length, quote: images.quote.length, roof: images.roof.length }, ans) },
     ]);
     let nudged = false;
     let totalCalls = 0;
@@ -270,6 +298,7 @@ export async function* runAgent(req: AgentRequest, opts: RunOptions): AsyncGener
     if (state.demoProfile && state.bill) yield* call("read_bill_photo");
     if (images.appliances.length && opts.llm && !state.imagesRead.appliances) yield* call("identify_appliances");
     if ((state.quoteText || (images.quote.length && opts.llm)) && !state.quote) yield* call("read_quote");
+    if (images.roof.length && opts.llm && !state.imagesRead.roof) yield* call("scan_roof_photos");
     const missing = missingFactQuestions(state);
     if (missing.length) {
       const res = yield* call("ask_user", { questions: [] });
