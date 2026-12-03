@@ -12,6 +12,7 @@ import type {
   Language,
   LoadProfile,
   MarketLookupResult,
+  RoofScan,
   Obstacle,
   Quote,
   QuoteAudit,
@@ -38,7 +39,7 @@ export interface AuditState {
   notes?: string;
   quoteText?: string;
 
-  imagesRead: { bill: boolean; appliances: boolean; quote: boolean };
+  imagesRead: { bill: boolean; appliances: boolean; quote: boolean; roof?: boolean };
 
   billExtraction?: BillExtraction;
   bill?: Bill;
@@ -47,6 +48,7 @@ export interface AuditState {
   site: Partial<Site> & { loadSheddingHoursPerDay?: number };
   obstacles: Obstacle[];
   frame?: FrameMeasurement;
+  roofScan?: RoofScan;
 
   solar?: SolarResource;
   shading?: ShadingResult;
@@ -61,6 +63,8 @@ export interface AuditState {
   quote?: Quote;
   quoteAudit?: QuoteAudit;
   market: MarketLookupResult[];
+  /** Design key the automatic marketplace check last ran for (avoids repeating it). */
+  marketFor?: string;
 
   /** Questions asked so far, keyed by id, and answers received. */
   asked: Record<string, AgentQuestion>;
@@ -77,7 +81,7 @@ export function newState(id: string, createdAt: string, language: Language, prov
     createdAt,
     language,
     provider,
-    imagesRead: { bill: false, appliances: false, quote: false },
+    imagesRead: { bill: false, appliances: false, quote: false, roof: false },
     appliances: [],
     site: {},
     obstacles: [],
