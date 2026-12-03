@@ -1,6 +1,6 @@
 import { z } from "zod";
 import { Language, Msg } from "./common";
-import { Bill, BillCheck } from "./bill";
+import { Bill, BillCheck, MeterPhase } from "./bill";
 import { ApplianceSwap, LoadProfile } from "./load";
 import { FrameMeasurement, Generator, GeoPoint, RoofType, Site, SolarResource } from "./site";
 import { Obstacle, ShadingResult } from "./shading";
@@ -29,6 +29,13 @@ export const ImageInput = z.object({
   label: z.string().max(200).optional(),
 });
 export type ImageInput = z.infer<typeof ImageInput>;
+
+export const QuickBillInput = z.object({
+  currentUnits: z.number().positive().max(20000).optional(),
+  sanctionedLoadKw: z.number().positive().max(500).optional(),
+  phase: MeterPhase.optional(),
+});
+export type QuickBillInput = z.infer<typeof QuickBillInput>;
 
 const SiteInput = z.object({
   location: GeoPoint.optional(),
@@ -60,6 +67,8 @@ export const AuditInput = z.object({
   site: SiteInput.default({}),
   obstacles: z.array(Obstacle).max(20).default([]),
   frame: FrameMeasurement.optional(),
+  /** Typed-in bill basics for users without a bill photo. Treated as user-confirmed. */
+  bill: QuickBillInput.optional(),
   /** Free text from the user, e.g. "3 ACs, 8 hours load shedding in summer". */
   notes: z.string().max(4000).optional(),
   /** Use the built-in demo household instead of uploads (stage fallback). */
