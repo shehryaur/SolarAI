@@ -153,6 +153,16 @@ input[type="range"]::-moz-range-thumb {
   background-size: 200% 100%;
   animation: shimmer 1.6s linear infinite;
 }
+.tour-spot {
+  box-shadow:
+    0 0 0 3px rgba(92, 207, 149, 0.9),
+    0 0 0 9999px rgba(22, 24, 27, 0.62);
+  transition:
+    top 0.35s cubic-bezier(0.2, 0.8, 0.2, 1),
+    left 0.35s cubic-bezier(0.2, 0.8, 0.2, 1),
+    width 0.35s cubic-bezier(0.2, 0.8, 0.2, 1),
+    height 0.35s cubic-bezier(0.2, 0.8, 0.2, 1);
+}
 .no-scrollbar::-webkit-scrollbar {
   display: none;
 }
