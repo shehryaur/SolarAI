@@ -187,15 +187,35 @@ function maxPanels(ctx: ScenarioContext, panelW: number, capKw: number | null): 
 }
 
 /** Sweep array size, keep the one with the best 10-year net. Ties → smaller system. */
-function bestSize(ctx: ScenarioContext, base: Baseline, make: (n: number) => Candidate | null, maxN: number): ScenarioResult | null {
+/** Upfront spend allowed against a budget (quotes vary; a few % over is still "within budget"). */
+export const BUDGET_SLACK = 1.05;
+const withinBudget = (capexPkr: number, budget?: number) => budget === undefined || capexPkr <= budget * BUDGET_SLACK;
+
+/**
+ * Best array size by 10-year value. With a budget, the best size that fits it; `full` is the
+ * unconstrained best (same object when the budget doesn't bind, or when nothing fits).
+ */
+function bestSize(
+  ctx: ScenarioContext,
+  base: Baseline,
+  make: (n: number) => Candidate | null,
+  maxN: number,
+): { pick: ScenarioResult; full: ScenarioResult } | null {
+  const budget = ctx.site.budgetPkr;
   let best: ScenarioResult | null = null;
+  let bestFit: ScenarioResult | null = null;
   for (let n = 2; n <= maxN; n++) {
     const c = make(n);
     if (!c) continue;
     const r = evaluateSolar(ctx, c, base);
     if (!best || r.tenYearNetPkr > best.tenYearNetPkr + 1000) best = r;
+    if (budget !== undefined && withinBudget(r.capexPkr, budget) && (!bestFit || r.tenYearNetPkr > bestFit.tenYearNetPkr + 1000)) bestFit = r;
   }
-  return best;
+  if (!best) return null;
+  if (bestFit && bestFit !== best) {
+    bestFit = { ...bestFit, assumptions: [...bestFit.assumptions, `Sized to fit a Rs ${fmt(budget!)} budget; best-value size is ${round2(best.design?.pvKw ?? 0)} kW.`] };
+  }
+  return { pick: bestFit ?? best, full: best };
 }
 
 function infeasible(kind: ScenarioKind, base: Baseline, reason: Msg): ScenarioResult {
@@ -229,6 +249,8 @@ export function runScenarios(ctx: ScenarioContext): ScenarioRun {
   const tariffs = ctx.tariffs ?? TARIFFS;
   const base = baseline(ctx);
   const panelW = ctx.panelWatt ?? DEFAULT_PANEL_WATT;
+  /** Unconstrained best size per solar kind, when the budget forced a smaller one. */
+  const fullSize: Partial<Record<ScenarioKind, ScenarioResult>> = {};
   const eligible = netBillingEligible({ phase: ctx.phase }, tariffs);
   const capKw = netBillingCapKw(ctx.sanctionedLoadKw, tariffs);
   const ls = ctx.site.loadSheddingHoursPerDay;
@@ -280,7 +302,8 @@ export function runScenarios(ctx: ScenarioContext): ScenarioRun {
       return { kind: "on_grid_net_billing", pvKw, panelCount: n, inverterKw: pickInverterKw("on_grid", pvKw, ctx.load.peakDemandKw), inverterType: "on_grid", chem: "none", batteryNominal: 0, batteryUsable: 0, exportAllowed: true };
     };
     const best = bestSize(ctx, base, make, maxN);
-    out.push(best ?? infeasible("on_grid_net_billing", base, { en: "Sanctioned load or roof too small for any array." }));
+    out.push(best?.pick ?? infeasible("on_grid_net_billing", base, { en: "Sanctioned load or roof too small for any array." }));
+    if (best) fullSize.on_grid_net_billing = best.full;
     if (maxN >= 2) {
       const full = evaluateSolar(ctx, make(maxN), base);
       installer = { pvKw: round2(full.design?.pvKw ?? 0), tenYearNetPkr: full.tenYearNetPkr, paybackYears: full.paybackYears };
@@ -299,7 +322,8 @@ export function runScenarios(ctx: ScenarioContext): ScenarioRun {
       return { kind, pvKw, panelCount: n, inverterKw: pickInverterKw("hybrid", pvKw, ctx.load.peakDemandKw), inverterType: "hybrid", chem, batteryNominal: bat.nominalKwh, batteryUsable: bat.usableKwh, exportAllowed: eligible };
     };
     const best = bestSize(ctx, base, make, maxN);
-    out.push(best ?? infeasible(kind, base, { en: "Roof too small for any array." }));
+    out.push(best?.pick ?? infeasible(kind, base, { en: "Roof too small for any array." }));
+    if (best) fullSize[kind] = best.full;
   }
 
   // generator only
@@ -334,46 +358,79 @@ export function runScenarios(ctx: ScenarioContext): ScenarioRun {
     });
   }
 
-  const recommendation = recommend(out, ctx);
+  const recommendation = recommend(out, ctx, fullSize);
   const bestDesign = out.find((s) => s.kind === recommendation.best)?.design;
   return { scenarios: out, recommendation, bestDesign, installerSizeComparison: installer };
 }
 
 const SOLAR_KINDS: ScenarioKind[] = ["on_grid_net_billing", "hybrid_tubular", "hybrid_lithium"];
 
-export function recommend(scenarios: ScenarioResult[], ctx: Pick<ScenarioContext, "site">): Recommendation {
+export function recommend(
+  scenarios: ScenarioResult[],
+  ctx: Pick<ScenarioContext, "site">,
+  fullSize: Partial<Record<ScenarioKind, ScenarioResult>> = {},
+): Recommendation {
   const ls = ctx.site.loadSheddingHoursPerDay;
-  const ranked = scenarios
-    .filter((s) => s.feasible)
-    .sort((a, b) => b.tenYearNetPkr - a.tenYearNetPkr)
-    .map((s) => s.kind);
-  let best = ranked[0] ?? "status_quo";
+  const budget = ctx.site.budgetPkr;
+  const byValue = (a: ScenarioResult, b: ScenarioResult) => b.tenYearNetPkr - a.tenYearNetPkr;
+  const feasible = scenarios.filter((s) => s.feasible).sort(byValue);
 
-  // Reliability tie-break: with ≥2 h/day load-shedding prefer the best hybrid if within 15% of the best solar option.
-  const solar = scenarios.filter((s) => s.feasible && SOLAR_KINDS.includes(s.kind)).sort((a, b) => b.tenYearNetPkr - a.tenYearNetPkr);
-  const bestHybrid = solar.find((s) => s.kind !== "on_grid_net_billing");
-  if (ls >= 2 && bestHybrid && solar[0] && bestHybrid.tenYearNetPkr >= solar[0].tenYearNetPkr * 0.85 && best === solar[0].kind) {
-    best = bestHybrid.kind;
-  }
-  const ranking = [best, ...ranked.filter((k) => k !== best)];
+  /** Pick by 10-year value, with the reliability tie-break: ≥2 h/day load-shedding prefers the best hybrid within 15%. */
+  const pickBest = (pool: ScenarioResult[]): ScenarioKind => {
+    let best = pool[0]?.kind ?? "status_quo";
+    const solar = pool.filter((s) => SOLAR_KINDS.includes(s.kind));
+    const bestHybrid = solar.find((s) => s.kind !== "on_grid_net_billing");
+    if (ls >= 2 && bestHybrid && solar[0] && bestHybrid.tenYearNetPkr >= solar[0].tenYearNetPkr * 0.85 && best === solar[0].kind) best = bestHybrid.kind;
+    return best;
+  };
+
+  const affordable = feasible.filter((s) => withinBudget(s.capexPkr, budget));
+  const best = pickBest(budget === undefined ? feasible : affordable);
+  const ranking = [best, ...affordable.map((s) => s.kind).filter((k) => k !== best), ...feasible.map((s) => s.kind).filter((k) => k !== best && !affordable.some((a) => a.kind === k))];
   const chosen = scenarios.find((s) => s.kind === best)!;
   const swaps = scenarios.find((s) => s.kind === "appliance_swaps_only");
   const doSwapsFirst = !!swaps?.feasible && swaps.paybackYears !== null && (chosen.paybackYears === null || swaps.paybackYears < chosen.paybackYears);
 
   const label = KIND_LABEL[best];
-  const pb = chosen.paybackYears === null ? "no payback" : `${chosen.paybackYears.toFixed(1)}-year payback`;
+  const pb = chosen.paybackYears === null ? "no payback" : `${chosen.paybackYears.toFixed(1)}-yr payback`;
   const en =
     best === "status_quo"
-      ? "None of the options beats your current setup over 10 years."
-      : `${label.en}: Rs ${fmt(chosen.capexPkr)} upfront, saves Rs ${fmt(chosen.annualNetSavingsPkr)}/year, ${pb}${chosen.energy.outageHoursCoveredPerDay > 0 ? `, covers ${chosen.energy.outageHoursCoveredPerDay} h/day of load-shedding` : ""}.` +
-        (doSwapsFirst && swaps ? ` Do the appliance swaps first (Rs ${fmt(swaps.capexPkr)}, ${swaps.paybackYears?.toFixed(1)}-year payback).` : "");
+      ? "No option beats your current setup over 10 years."
+      : `${label.en}: Rs ${fmt(chosen.capexPkr)}, saves Rs ${fmt(chosen.annualNetSavingsPkr)}/yr, ${pb}.`;
   const ur =
     best === "status_quo"
       ? "10 سال میں کوئی آپشن موجودہ نظام سے بہتر نہیں۔"
-      : `${label.ur}: ابتدائی خرچ ${fmt(chosen.capexPkr)} روپے، سالانہ بچت ${fmt(chosen.annualNetSavingsPkr)} روپے${chosen.paybackYears !== null ? `، ${chosen.paybackYears.toFixed(1)} سال میں رقم واپس` : ""}۔` +
-        (doSwapsFirst && swaps ? ` پہلے پرانے آلات بدلیں (${fmt(swaps.capexPkr)} روپے)۔` : "");
-  return { best, ranking, rationale: { en, ur }, doSwapsFirst };
+      : `${label.ur}: ${fmt(chosen.capexPkr)} روپے، سالانہ بچت ${fmt(chosen.annualNetSavingsPkr)} روپے۔`;
+
+  let budgetFit: Recommendation["budget"];
+  if (budget !== undefined) {
+    const unconstrained = feasible.map((s) => fullSize[s.kind] ?? s).sort(byValue);
+    const freeKind = pickBest(unconstrained);
+    const free = unconstrained.find((s) => s.kind === freeKind)!;
+    const shortfall = Math.max(0, Math.round(free.capexPkr - budget));
+    const fits = withinBudget(chosen.capexPkr, budget);
+    const smaller = free.kind !== best || (free.design?.pvKw ?? 0) > (chosen.design?.pvKw ?? 0) + 1e-6;
+    const phased = smaller && shortfall > 0 && SOLAR_KINDS.includes(free.kind);
+    const freeLabel = KIND_LABEL[free.kind];
+    const note: Msg = !smaller
+      ? { en: `Fits your Rs ${fmt(budget)} budget.`, ur: `آپ کے ${fmt(budget)} روپے کے بجٹ میں۔` }
+      : phased && !SOLAR_KINDS.includes(best)
+        ? { en: `Solar needs about Rs ${fmt(free.capexPkr)}. Start with ${label.en.toLowerCase()} now, add solar later.`, ur: `سولر کے لیے تقریباً ${fmt(free.capexPkr)} روپے چاہئیں۔ ابھی ${label.ur}، سولر بعد میں۔` }
+        : { en: `Best within budget. ${freeLabel.en} would need Rs ${fmt(shortfall)} more.`, ur: `بجٹ میں بہترین۔ ${freeLabel.ur} کے لیے ${fmt(shortfall)} روپے مزید چاہئیں۔` };
+    budgetFit = { budgetPkr: budget, fits, unconstrainedBest: free.kind, unconstrainedCapexPkr: Math.round(free.capexPkr), shortfallPkr: shortfall, phased, note };
+  }
+  return { best, ranking, rationale: { en, ur }, doSwapsFirst, ...(budgetFit ? { budget: budgetFit } : {}) };
 }
+
+/** Short names for one-line summaries. */
+export const KIND_SHORT: Record<ScenarioKind, Msg & { ur: string }> = {
+  status_quo: { en: "Stay on grid", ur: "صرف گرڈ" },
+  appliance_swaps_only: { en: "Swap old appliances", ur: "پرانے آلات بدلیں" },
+  on_grid_net_billing: { en: "On-grid solar", ur: "آن گرڈ سولر" },
+  hybrid_tubular: { en: "Hybrid + tubular", ur: "ہائبرڈ + ٹیوبلر" },
+  hybrid_lithium: { en: "Hybrid + lithium", ur: "ہائبرڈ + لیتھیم" },
+  generator_only: { en: "Generator", ur: "جنریٹر" },
+};
 
 export const KIND_LABEL: Record<ScenarioKind, Msg & { ur: string }> = {
   status_quo: { en: "Keep current setup", ur: "موجودہ نظام" },
