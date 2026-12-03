@@ -6,8 +6,10 @@ import {
   ArrowLeft,
   ArrowRight,
   Camera,
+  ChevronRight,
   CircleHelp,
   Globe,
+  History,
   KeyRound,
   LocateFixed,
   MapPin,
@@ -26,6 +28,7 @@ import {
 } from "lucide-react";
 import {
   AgentEvent,
+  AuditRecord,
   type AgentQuestion,
   type AiProvider,
   type AnswerValue,
@@ -35,8 +38,10 @@ import {
   type FuelType,
   type GeoPoint,
   type Language,
+  type MeterPhase,
   type Obstacle,
   type RoofType,
+  type ScenarioKind,
 } from "@/contracts";
 import { recommendedPanelTiltDeg } from "@/sensors/sunAlign";
 import { ByokSettingsModal } from "./ByokSettingsModal";
@@ -44,11 +49,54 @@ import { BottomNav, type AppTab } from "./BottomNav";
 import { RoofAndWelderPanel } from "./RoofAndWelderPanel";
 import { QuoteAuditorPanel } from "./QuoteAuditorPanel";
 import { AgentRun } from "./AgentRun";
-import { ReportView } from "./ReportView";
+import { ReportView, SCENARIO_LABELS } from "./ReportView";
 import { LanguagePicker, Tour, WELCOME_TOUR, onboardingStore } from "./Onboarding";
 import { compressImageFile, type ClientImageAttachment } from "./imageUtils";
 import { BillArt, GeneratorArt, HouseArt, OutageArt, StreetArt, Wordmark } from "./ui/Art";
 import { ArcGauge, Dots, Progress, Sheet, Tile, pkr, t } from "./ui/kit";
+
+const HISTORY_KEY = "solarai.history";
+
+interface SavedAudit {
+  id: string;
+  best: ScenarioKind;
+  pvKw?: number;
+  capexPkr: number;
+  annualNetSavingsPkr: number;
+  city?: string;
+  createdAt: string;
+}
+
+function readHistory(): SavedAudit[] {
+  try {
+    const raw = window.localStorage.getItem(HISTORY_KEY);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    return Array.isArray(parsed) ? (parsed as SavedAudit[]).slice(0, 8) : [];
+  } catch {
+    return [];
+  }
+}
+
+function saveToHistory(report: AuditReport): SavedAudit[] {
+  const bestScenario = report.scenarios.find((s) => s.kind === report.recommendation.best);
+  const entry: SavedAudit = {
+    id: report.id,
+    best: report.recommendation.best,
+    pvKw: bestScenario?.design?.pvKw,
+    capexPkr: bestScenario?.capexPkr ?? 0,
+    annualNetSavingsPkr: bestScenario?.annualNetSavingsPkr ?? 0,
+    city: report.site.city,
+    createdAt: report.createdAt,
+  };
+  const next = [entry, ...readHistory().filter((x) => x.id !== entry.id)].slice(0, 8);
+  try {
+    window.localStorage.setItem(HISTORY_KEY, JSON.stringify(next));
+  } catch {
+    /* private mode / quota */
+  }
+  return next;
+}
 
 const STEPS = ["welcome", "location", "bill", "budget", "outage", "backup", "roof", "run"] as const;
 type Step = (typeof STEPS)[number];
@@ -99,6 +147,9 @@ export function SolarAuditApp() {
 
   // Inputs
   const [billImages, setBillImages] = useState<ClientImageAttachment[]>([]);
+  const [billUnits, setBillUnits] = useState<number | undefined>(undefined);
+  const [billSanctionedKw, setBillSanctionedKw] = useState<number | undefined>(undefined);
+  const [billPhase, setBillPhase] = useState<MeterPhase | undefined>(undefined);
   const [budgetPkr, setBudgetPkr] = useState<number | undefined>(undefined);
   const [loadShedding, setLoadShedding] = useState<number | undefined>(undefined);
   const [backup, setBackup] = useState<Backup | undefined>(undefined);
@@ -113,6 +164,11 @@ export function SolarAuditApp() {
   const [frame, setFrame] = useState<FrameMeasurement | undefined>(undefined);
   const [quoteText, setQuoteText] = useState("");
   const [quoteImages, setQuoteImages] = useState<ClientImageAttachment[]>([]);
+
+  // History
+  const [history, setHistory] = useState<SavedAudit[]>([]);
+  const [historyLoadingId, setHistoryLoadingId] = useState<string | null>(null);
+  const [historyError, setHistoryError] = useState<string | null>(null);
 
   // Agent
   const [running, setRunning] = useState(false);
@@ -142,6 +198,7 @@ export function SolarAuditApp() {
       const saved = onboardingStore.savedLang();
       if (saved) setLangState(saved);
       setOnboard(!saved ? "lang" : onboardingStore.tourDone() ? "done" : "tour");
+      setHistory(readHistory());
     });
     return () => cancelAnimationFrame(id);
   }, []);
@@ -158,6 +215,22 @@ export function SolarAuditApp() {
     document.documentElement.lang = lang;
     document.documentElement.dir = "ltr";
   }, [lang]);
+
+  useEffect(() => {
+    let active = true;
+    fetch("/api/health")
+      .then((r) => (r.ok ? r.json() : null))
+      .then((d: { defaultProvider?: string } | null) => {
+        if (!active || !d?.defaultProvider) return;
+        if (d.defaultProvider === "anthropic" || d.defaultProvider === "gemini") {
+          setProvider(d.defaultProvider);
+        }
+      })
+      .catch(() => {});
+    return () => {
+      active = false;
+    };
+  }, []);
 
   const stopWatching = useCallback(() => {
     if (watchIdRef.current !== null && typeof navigator !== "undefined" && navigator.geolocation) {
@@ -183,8 +256,13 @@ export function SolarAuditApp() {
     }
   }, []);
 
+  const hasFixRef = useRef(false);
+  const [locSource, setLocSource] = useState<"gps" | "city">("gps");
+
   const handlePosition = useCallback(
     (pos: GeolocationPosition) => {
+      hasFixRef.current = true;
+      setLocSource("gps");
       const loc: GeoPoint = {
         lat: Math.round(pos.coords.latitude * 10000) / 10000,
         lng: Math.round(pos.coords.longitude * 10000) / 10000,
@@ -211,18 +289,40 @@ export function SolarAuditApp() {
         setCity(undefined);
         setRegionLabel(undefined);
         setGpsError(err.message || "Location permission denied.");
-      } else {
+      } else if (!hasFixRef.current) {
+        // Timeouts / no signal after we already have a fix are just tracking hiccups — keep the fix.
         setGpsState("unavailable");
-        setGpsError(err.message || "Unable to read GPS signal.");
+        setGpsError(
+          err.code === 3
+            ? "Couldn't get a GPS fix in time. Try again near a window, or pick your city below."
+            : "Your device couldn't find its location. On a Mac, turn on Location Services for your browser (System Settings → Privacy & Security), or pick your city below.",
+        );
       }
     },
     [stopWatching],
   );
 
+  /** Pick a city when GPS can't be had (desktop without location, http on a phone, …). */
+  const pickCity = useCallback((c: { name: string; lat: number; lng: number }) => {
+    setLocation({ lat: c.lat, lng: c.lng, accuracyM: 15000 });
+    setCity(c.name);
+    setRegionLabel(`${c.name}, Pakistan`);
+    setLocSource("city");
+    setGpsError(null);
+    setLastFixAt(Date.now());
+    setPanelTiltDeg(recommendedPanelTiltDeg(c.lat));
+  }, []);
+
   const startTracking = useCallback(async () => {
     if (typeof navigator === "undefined" || !navigator.geolocation) {
       setPermState("unsupported");
       setGpsError("Geolocation is not supported by this browser.");
+      return;
+    }
+    if (typeof window !== "undefined" && !window.isSecureContext) {
+      // Browsers only give GPS to https:// or localhost pages (e.g. not http://192.168.x.x on a phone).
+      setPermState("unsupported");
+      setGpsError("Location needs a secure (https) link. Open the app over https or on localhost, or pick your city below.");
       return;
     }
 
@@ -244,17 +344,25 @@ export function SolarAuditApp() {
     setGpsState("busy");
     setGpsError(null);
 
-    navigator.geolocation.getCurrentPosition(handlePosition, handleGeoError, {
-      enableHighAccuracy: true,
-      timeout: 12000,
-      maximumAge: 10000,
-    });
+    // Precise GPS first; laptops and indoor phones often can't, so fall back to Wi-Fi / network location.
+    navigator.geolocation.getCurrentPosition(
+      handlePosition,
+      (err) => {
+        if (err.code === 1) return handleGeoError(err);
+        navigator.geolocation.getCurrentPosition(handlePosition, handleGeoError, {
+          enableHighAccuracy: false,
+          timeout: 15000,
+          maximumAge: 10 * 60 * 1000,
+        });
+      },
+      { enableHighAccuracy: true, timeout: 8000, maximumAge: 60000 },
+    );
 
     if (watchIdRef.current === null) {
+      // No timeout: a stationary device may not report again, which is fine.
       watchIdRef.current = navigator.geolocation.watchPosition(handlePosition, handleGeoError, {
         enableHighAccuracy: true,
-        timeout: 15000,
-        maximumAge: 10000,
+        maximumAge: 60000,
       });
     }
   }, [handleGeoError, handlePosition, stopWatching]);
@@ -370,8 +478,10 @@ export function SolarAuditApp() {
         if (ev.type === "started") setAuditId(ev.auditId);
         else if (ev.type === "question") setQuestions(ev.questions);
         else if (ev.type === "report") {
+          setAuditId(ev.report.id);
           setReport(ev.report);
           setQuestions([]);
+          setHistory(saveToHistory(ev.report));
         } else if (ev.type === "error") {
           sawError = true;
           setStreamError(ev.message);
@@ -397,8 +507,11 @@ export function SolarAuditApp() {
   }, []);
 
   function headers() {
-    const h: Record<string, string> = { "Content-Type": "application/json", "x-ai-provider": provider };
-    if (apiKey.trim()) h["x-ai-key"] = apiKey.trim();
+    const h: Record<string, string> = { "Content-Type": "application/json" };
+    if (apiKey.trim()) {
+      h["x-ai-provider"] = provider;
+      h["x-ai-key"] = apiKey.trim();
+    }
     return h;
   }
 
@@ -419,6 +532,17 @@ export function SolarAuditApp() {
     setStreamError(null);
     go("run");
 
+    const quickBill =
+      (billUnits !== undefined && billUnits > 0) ||
+      (billSanctionedKw !== undefined && billSanctionedKw > 0) ||
+      billPhase !== undefined
+        ? {
+            ...(billUnits !== undefined && billUnits > 0 ? { currentUnits: billUnits } : {}),
+            ...(billSanctionedKw !== undefined && billSanctionedKw > 0 ? { sanctionedLoadKw: billSanctionedKw } : {}),
+            ...(billPhase !== undefined ? { phase: billPhase } : {}),
+          }
+        : undefined;
+
     const input: AuditInput = {
       language: lang,
       billImages: billImages.map(({ mimeType, base64, label }) => ({ mimeType, base64, label })),
@@ -426,6 +550,7 @@ export function SolarAuditApp() {
       roofImages: ROOF_DIRS.flatMap((d) => (roofShots[d] ? [{ mimeType: roofShots[d].mimeType, base64: roofShots[d].base64, label: `roof:${d}` }] : [])),
       quoteImages: quoteImages.map(({ mimeType, base64, label }) => ({ mimeType, base64, label })),
       quoteText: quoteText.trim() || undefined,
+      bill: quickBill,
       site: {
         location,
         city,
@@ -487,6 +612,46 @@ export function SolarAuditApp() {
     go("welcome");
   }
 
+  async function openSavedAudit(id: string) {
+    abortRef.current?.abort();
+    setHistoryLoadingId(id);
+    setHistoryError(null);
+    try {
+      const res = await fetch(`/api/audit/${encodeURIComponent(id)}`);
+      if (!res.ok) {
+        if (res.status === 404) {
+          const next = history.filter((x) => x.id !== id);
+          setHistory(next);
+          try {
+            window.localStorage.setItem(HISTORY_KEY, JSON.stringify(next));
+          } catch {
+            /* ignore */
+          }
+          setHistoryError(t(lang, "That saved audit expired on the server.", "یہ محفوظ آڈٹ سرور پر دستیاب نہیں رہا۔"));
+          return;
+        }
+        throw new Error(`HTTP ${res.status}`);
+      }
+      const parsed = AuditRecord.safeParse(await res.json());
+      if (!parsed.success || !parsed.data.report) {
+        setHistoryError(t(lang, "That audit has no completed report yet.", "اس آڈٹ کی مکمل رپورٹ ابھی موجود نہیں۔"));
+        return;
+      }
+      setAuditId(parsed.data.id);
+      setReport(parsed.data.report);
+      setEvents(parsed.data.events);
+      setQuestions([]);
+      setStreamError(null);
+      setRunning(false);
+      setHistory(saveToHistory(parsed.data.report));
+      go("run");
+    } catch {
+      setHistoryError(t(lang, "Couldn't load that saved audit.", "محفوظ آڈٹ لوڈ نہیں ہو سکا۔"));
+    } finally {
+      setHistoryLoadingId(null);
+    }
+  }
+
   async function share() {
     if (!auditId) return;
     const url = `${window.location.origin}/audit/${auditId}`;
@@ -498,7 +663,7 @@ export function SolarAuditApp() {
     }
   }
 
-  const locationGateBlocking = tab === "home" && step !== "welcome" && (permState !== "granted" || !location);
+  const locationGateBlocking = tab === "home" && step !== "welcome" && !(step === "run" && report) && !location;
   const isQuestion = tab === "home" && !locationGateBlocking && stepIdx >= 1 && stepIdx <= QUESTION_STEPS;
   const ur = lang === "ur";
   const hasLiveMarket = Boolean(report?.market?.some((m) => m.live));
@@ -562,6 +727,25 @@ export function SolarAuditApp() {
                   <button type="button" className="btn w-full" onClick={handleGetStarted} data-tour="start">
                     {t(lang, "Get started", "شروع کریں")} <ArrowRight className="h-4 w-4" />
                   </button>
+                  {history.length > 0 && (
+                    <button
+                      type="button"
+                      onClick={() => void openSavedAudit(history[0].id)}
+                      disabled={historyLoadingId === history[0].id}
+                      className="btn-sm mx-auto flex w-fit items-center gap-2 bg-card px-4 py-2 text-xs text-ink"
+                    >
+                      <History className={`h-3.5 w-3.5 text-green-deep ${historyLoadingId === history[0].id ? "animate-spin" : ""}`} />
+                      <span>
+                        {t(lang, "Recent:", "حالیہ:")}{" "}
+                        {lang === "ur" ? SCENARIO_LABELS[history[0].best].ur : SCENARIO_LABELS[history[0].best].en}
+                        {history[0].capexPkr > 0 ? ` · ${pkr(history[0].capexPkr)}` : ""}
+                      </span>
+                      <ChevronRight className="h-3.5 w-3.5 text-muted" />
+                    </button>
+                  )}
+                  {historyError && tab === "home" && step === "welcome" && (
+                    <p className="text-center text-xs text-red-700">{historyError}</p>
+                  )}
                   <div className="mx-auto flex w-fit items-center justify-center gap-2 text-xs text-muted" data-tour="gps">
                     <LocateFixed className={`h-3.5 w-3.5 ${location ? "text-green-deep" : ""}`} />
                     {location
@@ -581,6 +765,7 @@ export function SolarAuditApp() {
             {/* ── Mandatory Allow Location Gate ── */}
             {locationGateBlocking && (
               <LocationGateScreen
+                onPickCity={pickCity}
                 lang={lang}
                 permState={permState}
                 gpsState={gpsState}
@@ -601,7 +786,7 @@ export function SolarAuditApp() {
                     <div className="min-w-0 flex-1">
                       <span className="inline-flex items-center gap-1.5 rounded-full bg-green-soft px-2.5 py-0.5 text-[11px] font-semibold text-green-deep">
                         <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-green-deep" />
-                        {gpsState === "busy" ? t(lang, "Updating GPS…", "اپڈیٹ ہو رہا ہے…") : t(lang, "Tracking live", "لائیو ٹریکنگ")}
+                        {locSource === "city" ? t(lang, "City centre", "شہر کا مرکز") : gpsState === "busy" ? t(lang, "Updating GPS…", "اپڈیٹ ہو رہا ہے…") : t(lang, "Tracking live", "لائیو ٹریکنگ")}
                       </span>
                       <h2 className="mt-2 truncate text-lg font-semibold text-ink">
                         {regionLabel ?? city ?? t(lang, "Detecting city…", "شہر تلاش کیا جا رہا ہے…")}
@@ -653,6 +838,72 @@ export function SolarAuditApp() {
                   label={t(lang, "Add bill photo", "بل کی تصویر")}
                   icon={<Camera className="h-6 w-6" />}
                 />
+
+                <div className="card mt-3 space-y-3">
+                  <div className="text-xs font-medium text-muted">
+                    {t(lang, "Or enter bill details (optional)", "یا بل کی تفصیل لکھیں (اختیاری)")}
+                  </div>
+                  <div className="grid grid-cols-2 gap-2">
+                    <label className="space-y-1 text-[11px] text-muted">
+                      <span>{t(lang, "Monthly units (kWh)", "ماہانہ یونٹس")}</span>
+                      <input
+                        type="number"
+                        min={1}
+                        max={20000}
+                        inputMode="numeric"
+                        value={billUnits ?? ""}
+                        onChange={(e) => {
+                          const raw = e.target.value;
+                          if (raw === "") setBillUnits(undefined);
+                          else {
+                            const n = Number(raw);
+                            setBillUnits(Number.isFinite(n) && n > 0 ? Math.min(20000, Math.round(n)) : undefined);
+                          }
+                        }}
+                        placeholder="e.g. 450"
+                        className="field h-11 bg-soft px-3 text-sm tabular-nums text-ink"
+                      />
+                    </label>
+                    <label className="space-y-1 text-[11px] text-muted">
+                      <span>{t(lang, "Sanctioned load (kW)", "منظور شدہ لوڈ")}</span>
+                      <input
+                        type="number"
+                        min={0.5}
+                        max={500}
+                        step={0.5}
+                        inputMode="decimal"
+                        value={billSanctionedKw ?? ""}
+                        onChange={(e) => {
+                          const raw = e.target.value;
+                          if (raw === "") setBillSanctionedKw(undefined);
+                          else {
+                            const n = Number(raw);
+                            setBillSanctionedKw(Number.isFinite(n) && n > 0 ? Math.min(500, n) : undefined);
+                          }
+                        }}
+                        placeholder="e.g. 5"
+                        className="field h-11 bg-soft px-3 text-sm tabular-nums text-ink"
+                      />
+                    </label>
+                  </div>
+                  <div className="flex gap-2">
+                    {(
+                      [
+                        ["single", t(lang, "1-Phase", "سنگل فیز")],
+                        ["three", t(lang, "3-Phase", "تھری فیز")],
+                      ] as const
+                    ).map(([value, label]) => (
+                      <button
+                        key={value}
+                        type="button"
+                        onClick={() => setBillPhase((p) => (p === value ? undefined : value))}
+                        className={`btn-sm h-10 flex-1 ${billPhase === value ? "bg-green text-ink" : "bg-soft text-muted"}`}
+                      >
+                        {label}
+                      </button>
+                    ))}
+                  </div>
+                </div>
               </StepBody>
             )}
 
@@ -997,6 +1248,51 @@ export function SolarAuditApp() {
                 <ArrowRight className="h-4 w-4 text-muted" />
               </button>
             </div>
+
+            {/* Recent audits */}
+            {history.length > 0 && (
+              <div className="card space-y-2.5">
+                <div className="flex items-center justify-between text-sm">
+                  <span className="flex items-center gap-2 font-semibold">
+                    <History className="h-4 w-4 text-green-deep" />
+                    {t(lang, "Recent audits", "حالیہ آڈٹس")}
+                  </span>
+                  <span className="text-xs text-muted">{history.length}</span>
+                </div>
+                {historyError && tab === "account" && (
+                  <p className="text-xs text-red-700">{historyError}</p>
+                )}
+                <div className="space-y-2">
+                  {history.map((item) => (
+                    <button
+                      key={item.id}
+                      type="button"
+                      onClick={() => void openSavedAudit(item.id)}
+                      disabled={historyLoadingId === item.id}
+                      className="flex w-full items-center justify-between rounded-2xl bg-soft px-3.5 py-2.5 text-left transition hover:bg-soft/80"
+                    >
+                      <div className="min-w-0">
+                        <div className="truncate text-sm font-medium text-ink">
+                          {lang === "ur" ? SCENARIO_LABELS[item.best].ur : SCENARIO_LABELS[item.best].en}
+                          {item.pvKw ? ` · ${item.pvKw} kW` : ""}
+                        </div>
+                        <div className="truncate text-[11px] text-muted">
+                          {item.capexPkr > 0 ? pkr(item.capexPkr) : "—"}
+                          {item.city ? ` · ${item.city}` : ""}
+                          {" · "}
+                          {new Date(item.createdAt).toLocaleDateString()}
+                        </div>
+                      </div>
+                      {historyLoadingId === item.id ? (
+                        <RefreshCw className="h-4 w-4 shrink-0 animate-spin text-green-deep" />
+                      ) : (
+                        <ChevronRight className="h-4 w-4 shrink-0 text-muted" />
+                      )}
+                    </button>
+                  ))}
+                </div>
+              </div>
+            )}
           </section>
         )}
       </main>
@@ -1082,7 +1378,9 @@ function LocationGateScreen({
   gpsError,
   onAllow,
   onBack,
+  onPickCity,
 }: {
+  onPickCity: (c: { name: string; lat: number; lng: number }) => void;
   lang: Language;
   permState: PermState;
   gpsState: GpsTrackState;
@@ -1162,10 +1460,35 @@ function LocationGateScreen({
             <ArrowLeft className="h-3.5 w-3.5" /> {t(lang, "Back", "واپس")}
           </button>
         </div>
+
+        {(denied || unsupported || gpsState === "unavailable") && (
+          <div className="border-t border-line pt-4 text-left">
+            <div className="label mb-2 text-center">{t(lang, "Or pick your city", "یا اپنا شہر چنیں")}</div>
+            <div className="grid grid-cols-2 gap-2">
+              {FALLBACK_CITIES.map((c) => (
+                <button key={c.name} type="button" onClick={() => onPickCity(c)} className="btn-sm h-11 bg-soft">
+                  {lang === "ur" ? c.ur : c.name}
+                </button>
+              ))}
+            </div>
+          </div>
+        )}
       </div>
     </section>
   );
 }
+
+/** City centres, used only when the device can't give a location. */
+const FALLBACK_CITIES = [
+  { name: "Lahore", ur: "لاہور", lat: 31.5204, lng: 74.3587 },
+  { name: "Karachi", ur: "کراچی", lat: 24.8607, lng: 67.0011 },
+  { name: "Islamabad", ur: "اسلام آباد", lat: 33.6844, lng: 73.0479 },
+  { name: "Rawalpindi", ur: "راولپنڈی", lat: 33.5651, lng: 73.0169 },
+  { name: "Faisalabad", ur: "فیصل آباد", lat: 31.4504, lng: 73.135 },
+  { name: "Multan", ur: "ملتان", lat: 30.1575, lng: 71.5249 },
+  { name: "Peshawar", ur: "پشاور", lat: 34.0151, lng: 71.5249 },
+  { name: "Quetta", ur: "کوئٹہ", lat: 30.1798, lng: 66.975 },
+];
 
 function StepBody({ title, art, children }: { title: string; art?: React.ReactNode; children: React.ReactNode }) {
   return (
