@@ -21,15 +21,6 @@ import { recommendedPanelTiltDeg } from "@/sensors/sunAlign";
 import { SunPathVisualizer } from "./SunPathVisualizer";
 import { WelderHelper } from "./WelderHelper";
 
-const PAK_CITIES: Array<{ name: string; lat: number; lng: number }> = [
-  { name: "Islamabad", lat: 33.6844, lng: 73.0479 },
-  { name: "Lahore", lat: 31.5204, lng: 74.3587 },
-  { name: "Karachi", lat: 24.8607, lng: 67.0011 },
-  { name: "Multan", lat: 30.1575, lng: 71.5249 },
-  { name: "Peshawar", lat: 34.0151, lng: 71.5249 },
-  { name: "Quetta", lat: 30.1798, lng: 66.975 },
-];
-
 interface RoofAndWelderPanelProps {
   location?: GeoPoint;
   city?: string;
@@ -66,12 +57,13 @@ export function RoofAndWelderPanel({
   onObstaclesChange,
   onCaptureFrame,
 }: RoofAndWelderPanelProps) {
-  const effectiveLocation: GeoPoint = location ?? { lat: 33.6844, lng: 73.0479 };
   const [gpsStatus, setGpsStatus] = useState<string>("");
   const [solarPreview, setSolarPreview] = useState<SolarResource | null>(null);
   const [loadedSolarKey, setLoadedSolarKey] = useState<string>("");
-  const solarRequestKey = `${effectiveLocation.lat},${effectiveLocation.lng},${panelTiltDeg},${panelAzimuthDeg}`;
-  const loadingSolar = loadedSolarKey !== solarRequestKey;
+  const solarRequestKey = location
+    ? `${location.lat},${location.lng},${panelTiltDeg},${panelAzimuthDeg}`
+    : "";
+  const loadingSolar = !!location && loadedSolarKey !== solarRequestKey;
 
   // Obstacle builder state
   const [obsLabel, setObsLabel] = useState("");
@@ -90,9 +82,10 @@ export function RoofAndWelderPanel({
   const [sightActive, setSightActive] = useState(false);
 
   useEffect(() => {
+    if (!location) return;
     let active = true;
     fetch(
-      `/api/solar?lat=${effectiveLocation.lat}&lng=${effectiveLocation.lng}&tilt=${panelTiltDeg}&azimuth=${panelAzimuthDeg}`,
+      `/api/solar?lat=${location.lat}&lng=${location.lng}&tilt=${panelTiltDeg}&azimuth=${panelAzimuthDeg}`,
     )
       .then((r) => (r.ok ? r.json() : null))
       .then((data: SolarResource | null) => {
@@ -105,7 +98,7 @@ export function RoofAndWelderPanel({
     return () => {
       active = false;
     };
-  }, [effectiveLocation.lat, effectiveLocation.lng, panelTiltDeg, panelAzimuthDeg, solarRequestKey]);
+  }, [location, panelTiltDeg, panelAzimuthDeg, solarRequestKey]);
 
   useEffect(() => {
     if (!sightActive) return;
@@ -119,25 +112,39 @@ export function RoofAndWelderPanel({
 
   function detectGps() {
     if (typeof navigator === "undefined" || !navigator.geolocation) {
-      setGpsStatus("Geolocation unsupported on this browser — pick a city below.");
+      setGpsStatus("Geolocation unsupported on this browser.");
       return;
     }
     setGpsStatus("Getting rooftop GPS...");
     navigator.geolocation.getCurrentPosition(
-      (pos) => {
+      async (pos) => {
         const nextLoc: GeoPoint = {
           lat: Math.round(pos.coords.latitude * 10000) / 10000,
           lng: Math.round(pos.coords.longitude * 10000) / 10000,
           accuracyM: Math.round(pos.coords.accuracy),
         };
         const recTilt = recommendedPanelTiltDeg(nextLoc.lat);
-        onUpdateSite({ location: nextLoc, city: "GPS Location", panelTiltDeg: recTilt });
+        let resolvedCity: string | undefined;
+        try {
+          const r = await fetch(`/api/geocode?lat=${nextLoc.lat}&lng=${nextLoc.lng}`);
+          if (r.ok) {
+            const g = (await r.json()) as { city?: string | null };
+            if (g.city) resolvedCity = g.city;
+          }
+        } catch {
+          // Non-fatal
+        }
+        onUpdateSite({ location: nextLoc, city: resolvedCity, panelTiltDeg: recTilt });
         setGpsStatus(`Locked (±${Math.round(pos.coords.accuracy)}m)`);
       },
       (err) => {
-        setGpsStatus(`GPS unavailable (${err.message})${city ? ` — using ${city}.` : " — please pick a city below."}`);
+        setGpsStatus(
+          err.code === 1
+            ? "Location permission denied — please allow location access in browser settings."
+            : `GPS unavailable (${err.message}).`,
+        );
       },
-      { enableHighAccuracy: true, timeout: 6000 },
+      { enableHighAccuracy: true, timeout: 8000 },
     );
   }
 
@@ -201,12 +208,14 @@ export function RoofAndWelderPanel({
           <div>
             <h3 className="flex items-center gap-2 text-sm font-semibold text-ink">
               <MapPin className="h-4 w-4 text-green-deep" />
-              {lang === "ur" ? "مقام" : "Location"}
+              {lang === "ur" ? "لائیو مقام" : "Tracked location"}
             </h3>
             <p className="text-xs text-muted">
-              {city && location
-                ? `${city} (${location.lat.toFixed(4)}, ${location.lng.toFixed(4)})`
-                : "Pick a city"}
+              {location
+                ? `${city ? `${city} · ` : ""}${location.lat.toFixed(4)}, ${location.lng.toFixed(4)}${location.accuracyM ? ` (±${location.accuracyM}m)` : ""}`
+                : lang === "ur"
+                  ? "لوکیشن کی اجازت درکار ہے"
+                  : "Location permission needed to load live sun data"}
               {gpsStatus ? ` · ${gpsStatus}` : ""}
             </p>
           </div>
@@ -216,32 +225,8 @@ export function RoofAndWelderPanel({
             className="inline-flex items-center gap-1.5 rounded-2xl bg-ink px-3 py-2 text-xs font-semibold text-white hover:bg-ink/90"
           >
             <MapPin className="h-3.5 w-3.5" />
-            GPS
+            {location ? "Refresh GPS" : "Allow Location"}
           </button>
-        </div>
-
-        {/* City presets */}
-        <div className="mt-3 flex flex-wrap gap-1.5">
-          {PAK_CITIES.map((c) => (
-            <button
-              key={c.name}
-              type="button"
-              onClick={() =>
-                onUpdateSite({
-                  city: c.name,
-                  location: { lat: c.lat, lng: c.lng },
-                  panelTiltDeg: recommendedPanelTiltDeg(c.lat),
-                })
-              }
-              className={`rounded-full border px-3 py-1 text-xs font-semibold transition ${
-                city === c.name
-                  ? "border-green bg-green text-ink"
-                  : "border-line bg-soft text-zinc-700 hover:bg-soft"
-              }`}
-            >
-              {c.name}
-            </button>
-          ))}
         </div>
 
         {/* Live Solar Resource badge */}
@@ -249,11 +234,13 @@ export function RoofAndWelderPanel({
           <div className="flex flex-wrap items-center justify-between gap-2">
             <span className="flex items-center gap-1.5 text-xs font-semibold text-zinc-700">
               <SunMedium className="h-4 w-4 text-green-deep" />
-              {loadingSolar
-                ? "Loading sun data…"
-                : solarPreview
-                  ? `${solarPreview.annualAvgPeakSunHours} sun-hours / day`
-                  : ""}
+              {!location
+                ? "Allow location to fetch NASA POWER sun hours"
+                : loadingSolar
+                  ? "Loading sun data…"
+                  : solarPreview
+                    ? `${solarPreview.annualAvgPeakSunHours} sun-hours / day (${solarPreview.source.replace(/_/g, " ")})`
+                    : ""}
             </span>
           </div>
           {solarPreview && (
@@ -592,25 +579,35 @@ export function RoofAndWelderPanel({
         )}
       </div>
 
-      {/* SunCalc Shadow Simulator */}
-      <SunPathVisualizer
-        location={effectiveLocation}
-        panelTiltDeg={panelTiltDeg}
-        panelAzimuthDeg={panelAzimuthDeg}
-        structureHeightM={structureHeightM}
-        obstacles={obstacles}
-        lang={lang}
-      />
+      {location ? (
+        <>
+          {/* SunCalc Shadow Simulator */}
+          <SunPathVisualizer
+            location={location}
+            panelTiltDeg={panelTiltDeg}
+            panelAzimuthDeg={panelAzimuthDeg}
+            structureHeightM={structureHeightM}
+            obstacles={obstacles}
+            lang={lang}
+          />
 
-      {/* Welder Tilt & Sun-Shadow Alignment */}
-      <WelderHelper
-        location={effectiveLocation}
-        targetTiltDeg={panelTiltDeg}
-        targetAzimuthDeg={panelAzimuthDeg}
-        frame={frame}
-        onCaptureFrame={onCaptureFrame}
-        lang={lang}
-      />
+          {/* Welder Tilt & Sun-Shadow Alignment */}
+          <WelderHelper
+            location={location}
+            targetTiltDeg={panelTiltDeg}
+            targetAzimuthDeg={panelAzimuthDeg}
+            frame={frame}
+            onCaptureFrame={onCaptureFrame}
+            lang={lang}
+          />
+        </>
+      ) : (
+        <div className="rounded-[24px] border border-amber-200 bg-amber-50 p-4 text-xs text-amber-950">
+          {lang === "ur"
+            ? "سورج کا راستہ اور فریم زاویہ دیکھنے کے لیے اوپر سے لائیو لوکیشن کی اجازت دیں۔"
+            : "Allow location access above to compute your live sun-path shadow chart and frame alignment."}
+        </div>
+      )}
     </div>
   );
 }
