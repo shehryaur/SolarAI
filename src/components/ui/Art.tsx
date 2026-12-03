@@ -221,11 +221,11 @@ export function SunBigArt({ className }: { className?: string }) {
   );
 }
 
-/** Wordmark: "Suraj" + green "solar". */
+/** Wordmark: "Solar" + green "AI". */
 export function Wordmark({ className = "" }: { className?: string }) {
   return (
     <span className={`text-[26px] font-medium tracking-tight ${className}`}>
-      Suraj<span className="text-green-deep">Solar</span>
+      Solar<span className="text-green-deep">AI</span>
     </span>
   );
 }
