@@ -46,7 +46,7 @@ export const PriceSnapshot = z.object({
 export type PriceSnapshot = z.infer<typeof PriceSnapshot>;
 
 export const MarketListing = z.object({
-  source: z.enum(["olx", "fb_marketplace_paste", "store", "manual"]),
+  source: z.enum(["olx", "fb_marketplace", "fb_marketplace_paste", "daraz", "store", "manual"]),
   title: z.string(),
   pricePkr: z.number().nonnegative().optional(),
   url: z.string().optional(),
@@ -60,12 +60,21 @@ export const MarketListing = z.object({
 });
 export type MarketListing = z.infer<typeof MarketListing>;
 
+export const MarketSourceStatus = z.object({
+  name: z.enum(["facebook", "olx", "daraz"]),
+  live: z.boolean(),
+  count: z.number().int().nonnegative(),
+  error: z.string().optional(),
+});
+export type MarketSourceStatus = z.infer<typeof MarketSourceStatus>;
+
 export const MarketLookupResult = z.object({
   query: z.string(),
   category: PriceCategory.optional(),
-  /** true only if OLX actually answered within the timeout. */
+  /** true if at least one live marketplace answered with listings. */
   live: z.boolean(),
   listings: z.array(MarketListing),
+  sources: z.array(MarketSourceStatus).optional(),
   snapshot: PriceItem.optional(),
   fetchedAt: z.string(),
   error: z.string().optional(),
