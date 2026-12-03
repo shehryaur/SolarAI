@@ -2,7 +2,7 @@
  * Agent tools. Each executor reads/writes AuditState and calls deterministic code
  * (engine / sources / other builder's modules). The LLM only decides order, fills facts and writes prose.
  */
-import { AgentQuestion, ApplianceCategory, type AgentEvent, type ImageInput, type Obstacle } from "@/contracts";
+import { AgentQuestion, ApplianceCategory, type AgentEvent, type ImageInput, type LookupMarket, type Obstacle, type PriceCategory, type SystemDesign } from "@/contracts";
 import {
   applySwaps,
   buildJobSheet,
@@ -11,6 +11,7 @@ import {
   checkRules,
   DEFAULT_PRICES,
   essentialKw,
+  estimateAppliancesFromBill,
   findSwaps,
   itemFromDetection,
   ruleContextFromBill,
@@ -26,13 +27,15 @@ import type { JsonSchema, LlmClient, ToolSpec } from "@/llm";
 import { applyFact, completeSite, missingFactQuestions, setApplianceQuantity } from "./facts";
 import { getDemoProfile } from "./demo";
 import type { AuditState } from "./state";
-import { billFieldsNeedingConfirmation, completeBill, readApplianceImages, readBillImages, readQuote } from "./vision";
+import { billFieldsNeedingConfirmation, completeBill, readApplianceImages, readBillImages, readQuote, readRoofImages } from "./vision";
 
 export interface ToolContext {
   state: AuditState;
   llm: LlmClient | null;
-  images: { bill: ImageInput[]; appliances: ImageInput[]; quote: ImageInput[] };
+  images: { bill: ImageInput[]; appliances: ImageInput[]; quote: ImageInput[]; roof: ImageInput[] };
   signal?: AbortSignal;
+  /** Injected in tests; defaults to the live FB Marketplace / OLX / Daraz lookup. */
+  lookupMarket?: LookupMarket;
 }
 
 export interface ToolOutcome {
@@ -165,7 +168,7 @@ const readQuoteTool: ToolDef = {
 const setFacts: ToolDef = {
   name: "set_facts",
   description:
-    "Record facts stated by the user (in notes or answers). fields: site.city | site.location ('lat,lng') | site.loadSheddingHoursPerDay | site.usableRoofAreaM2 | site.structureHeightM | site.generator.owned | bill.phase | bill.sanctionedLoadKw | bill.tariffCategory | bill.currentUnits | bill.existingNetMetering | appliances.<category> (quantity). Only record what the user actually said.",
+    "Record facts stated by the user (in notes or answers). fields: site.city | site.location ('lat,lng') | site.loadSheddingHoursPerDay | site.usableRoofAreaM2 | site.structureHeightM | site.budgetPkr (upfront rupees) | site.generator.owned | bill.phase | bill.sanctionedLoadKw | bill.tariffCategory | bill.currentUnits | bill.existingNetMetering | appliances.<category> (quantity). Only record what the user actually said.",
   parameters: obj(
     {
       facts: {
@@ -261,9 +264,35 @@ const solarTool: ToolDef = {
   },
 };
 
+const scanRoofTool: ToolDef = {
+  name: "scan_roof_photos",
+  description: "Look at the roof photos (each labelled with the direction it faces) and estimate what could shade the panels: walls, tanks, neighbouring buildings, trees. Adds them as obstacles for compute_shading.",
+  parameters: obj({}),
+  async run(_a, ctx) {
+    const s = ctx.state;
+    if (s.imagesRead.roof) return { ok: true, summary: "Roof photos already read", output: { roofScan: s.roofScan ?? null } };
+    if (ctx.images.roof.length === 0) return fail("No roof photos uploaded");
+    if (!ctx.llm) return fail("No AI key configured — cannot read photos");
+    const { raw, obstacles } = await readRoofImages(ctx.llm, ctx.images.roof);
+    s.imagesRead.roof = true;
+    // Phone-measured obstacles are more accurate; photo estimates only add to them.
+    const measured = s.obstacles.filter((o) => !o.id.startsWith("photo-"));
+    s.obstacles = [...measured, ...obstacles].slice(0, 20);
+    s.roofScan = { shade: raw.shade, photos: ctx.images.roof.length, obstaclesFound: obstacles.length, notes: raw.notes.map((n) => n.slice(0, 200)).slice(0, 6) };
+    s.dirty = true;
+    return {
+      ok: true,
+      summary: obstacles.length
+        ? `Roof photos: ${raw.shade} shade — ${obstacles.map((o) => `${o.label} ~${o.heightM} m at ${o.azimuthDeg}°`).join(", ")}`
+        : `Roof photos: ${raw.shade} shade, nothing tall nearby`,
+      output: { shade: raw.shade, obstacles: obstacles.map((o) => ({ label: o.label, azimuthDeg: o.azimuthDeg, heightM: o.heightM, range: o.heightRangeM, distanceM: o.distanceM })), notes: raw.notes },
+    };
+  },
+};
+
 const shadingTool: ToolDef = {
   name: "compute_shading",
-  description: "Re-check obstacle heights from the phone measurements and compute monthly shading loss over the year.",
+  description: "Re-check obstacle heights (phone measurements and roof-photo estimates) and compute monthly shading loss over the year.",
   parameters: obj({}),
   async run(_a, ctx) {
     const s = ctx.state;
@@ -309,13 +338,20 @@ const loadTool: ToolDef = {
   async run(_a, ctx) {
     const s = ctx.state;
     if (!s.bill && s.appliances.length === 0) return fail("No bill or appliances — need units or appliance list");
+    // No photos and nothing said: guess a typical appliance mix from the bill so peak load,
+    // daytime share and backup needs aren't left at bare defaults. Marked as an estimate.
+    let estimated = false;
+    if (s.appliances.length === 0 && s.bill) {
+      s.appliances = estimateAppliancesFromBill(s.bill);
+      estimated = s.appliances.length > 0;
+    }
     const ls = s.site.loadSheddingHoursPerDay ?? 0;
     s.load = buildLoadProfile({ appliances: s.appliances, bill: s.bill, loadSheddingHoursPerDay: ls });
     s.swaps = findSwaps(s.appliances, s.load.monthlyKwh, s.bill?.tariffCategory ?? "residential_unprotected");
     const top = s.swaps[0];
     return {
       ok: true,
-      summary: `Load: ${Math.round(s.load.annualKwh).toLocaleString("en-US")} kWh/yr (${s.load.monthlyKwhSource}), ${Math.round(s.load.daytimeShare * 100)}% daytime, peak ${s.load.peakDemandKw} kW${top ? `; best swap ${top.quantity}× ${top.fromCategory} pays back in ${top.paybackMonths} months` : ""}`,
+      summary: `Load: ${Math.round(s.load.annualKwh).toLocaleString("en-US")} kWh/yr (${s.load.monthlyKwhSource}${estimated ? `; appliances estimated from bill: ${s.appliances.map((a) => `${a.quantity}× ${a.category}`).join(", ")}` : ""}), ${Math.round(s.load.daytimeShare * 100)}% daytime, peak ${s.load.peakDemandKw} kW${top ? `; best swap ${top.quantity}× ${top.fromCategory} pays back in ${top.paybackMonths} months` : ""}`,
       output: {
         annualKwh: Math.round(s.load.annualKwh),
         monthlyKwh: s.load.monthlyKwh.map(Math.round),
@@ -324,6 +360,7 @@ const loadTool: ToolDef = {
         peakDemandKw: s.load.peakDemandKw,
         essentialKwhPerOutage: s.load.essentialKwhPerOutage,
         swaps: s.swaps,
+        appliancesEstimatedFromBill: estimated,
       },
     };
   },
@@ -474,7 +511,7 @@ const marketTool: ToolDef = {
     const query = String(a.query ?? "").slice(0, 120);
     if (!query) return fail("query required");
     if (ctx.state.market.length >= 6) return fail("Market lookup limit reached for this audit — use the results you have");
-    const r = await lookupMarket(query, {
+    const r = await (ctx.lookupMarket ?? lookupMarket)(query, {
       category: a.category as never,
       city: ctx.state.site.city,
       timeoutMs: 5000,
@@ -501,12 +538,27 @@ const marketTool: ToolDef = {
   },
 };
 
+/** What to price on the live marketplaces for a design: panels, inverter, battery. */
+export function marketQueriesFor(d: SystemDesign): { query: string; category: PriceCategory }[] {
+  const q: { query: string; category: PriceCategory }[] = [];
+  if (d.panelCount > 0) q.push({ query: `${d.panelWatt}W solar panel`, category: "panel_new_tier1" });
+  if (d.inverterType !== "none") {
+    const kw = Math.max(1, Math.round(d.inverterKw));
+    q.push(d.inverterType === "hybrid" ? { query: `${kw}kW hybrid inverter`, category: "inverter_hybrid" } : { query: `${kw}kW on grid inverter`, category: "inverter_on_grid" });
+  }
+  if (d.batteryChemistry === "lithium") q.push({ query: `${Math.round(d.batteryKwhNominal * 10) / 10}kWh lithium battery`, category: "battery_lithium" });
+  if (d.batteryChemistry === "tubular") q.push({ query: "tubular battery 200Ah", category: "battery_tubular" });
+  return q;
+}
+export { marketTool };
+
 // finalize_report is defined in orchestrator.ts (needs report assembly + verifier loop).
 
 export const TOOLS: ToolDef[] = [
   readBill,
   identifyAppliances,
   readQuoteTool,
+  scanRoofTool,
   setFacts,
   askUser,
   solarTool,
