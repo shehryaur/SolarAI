@@ -209,9 +209,11 @@ export function QuoteAuditorPanel({
     try {
       const headers: Record<string, string> = {
         "Content-Type": "application/json",
-        "x-ai-provider": provider,
       };
-      if (apiKey.trim()) headers["x-ai-key"] = apiKey.trim();
+      if (apiKey.trim()) {
+        headers["x-ai-provider"] = provider;
+        headers["x-ai-key"] = apiKey.trim();
+      }
 
       const res = await fetch("/api/quote", {
         method: "POST",
