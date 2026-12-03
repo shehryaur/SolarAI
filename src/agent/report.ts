@@ -1,5 +1,6 @@
 import type { AuditReport, Msg } from "@/contracts";
-import { fmt, KIND_LABEL } from "@/engine/scenarios";
+import { fmt, KIND_LABEL, KIND_SHORT } from "@/engine/scenarios";
+import { SUMMARY_MAX_EN, SUMMARY_MAX_UR } from "@/engine/verify";
 import { completeSite } from "./facts";
 import type { AuditState } from "./state";
 
@@ -28,6 +29,7 @@ export function assembleReport(s: AuditState, summary: Msg): Omit<AuditReport, "
     site,
     solar: s.solar,
     shading: s.shading,
+    roofScan: s.roofScan,
     rules: s.rules ?? [],
     scenarios: s.scenarios,
     recommendation: s.recommendation,
@@ -35,46 +37,51 @@ export function assembleReport(s: AuditState, summary: Msg): Omit<AuditReport, "
     quote: s.quote,
     quoteAudit: s.quoteAudit,
     jobSheet: s.jobSheet,
+    budgetPkr: s.site.budgetPkr,
+    market: s.market.length ? s.market.map((m) => ({ ...m, listings: m.listings.slice(0, 6) })) : undefined,
     summary,
   };
 }
 
-/** Deterministic summary built only from computed values (used offline and as the fallback). */
+/**
+ * Deterministic one-sentence summary (≤120 chars en / ≤160 ur) built only from computed values.
+ * Used offline and whenever the LLM's summary is rejected. Details (rules, quote, shade) have
+ * their own sections on the results screen, so this stays a headline.
+ */
 export function templateSummary(s: AuditState): Msg {
-  const en: string[] = [];
-  const ur: string[] = [];
   const rec = s.recommendation;
-  if (rec) {
-    en.push(rec.rationale.en);
-    if (rec.rationale.ur) ur.push(rec.rationale.ur);
+  if (!rec) return { en: "No recommendation yet.", ur: "ابھی کوئی تجویز نہیں۔" };
+  const best = s.scenarios?.find((x) => x.kind === rec.best);
+  const short = KIND_SHORT[rec.best];
+  const b = rec.budget;
+  const pick = (options: string[], max: number) => options.find((o) => o.length <= max) ?? options[options.length - 1];
+
+  if (rec.best === "status_quo" || !best) {
+    return { en: "Your current setup is the best value for now.", ur: "فی الحال موجودہ نظام ہی بہتر ہے۔" };
   }
-  const blocks = (s.rules ?? []).filter((r) => r.severity === "block");
-  const og = s.scenarios?.find((x) => x.kind === "on_grid_net_billing");
-  if (og && !og.feasible && s.bill?.phase === "single") {
-    en.push("On-grid net billing is not possible on this single-phase connection without a 3-phase conversion.");
-    ur.push("اس سنگل فیز کنکشن پر تھری فیز تبدیلی کے بغیر آن گرڈ نیٹ بلنگ ممکن نہیں۔");
+  if (b?.phased && !["on_grid_net_billing", "hybrid_tubular", "hybrid_lithium"].includes(rec.best)) {
+    const later = KIND_SHORT[b.unconstrainedBest];
+    return {
+      en: pick([`${short.en} now (Rs ${fmt(best.capexPkr)}); ${later.en.toLowerCase()} later (Rs ${fmt(b.unconstrainedCapexPkr)}).`, `${short.en} now; solar later.`], SUMMARY_MAX_EN),
+      ur: pick([`ابھی ${short.ur} (${fmt(best.capexPkr)} روپے)، سولر بعد میں (${fmt(b.unconstrainedCapexPkr)} روپے)۔`, `ابھی ${short.ur}، سولر بعد میں۔`], SUMMARY_MAX_UR),
+    };
   }
-  for (const b of blocks) {
-    en.push(b.message.en);
-    if (b.message.ur) ur.push(b.message.ur);
-  }
-  const inst = s.installerSizeComparison;
-  if (inst && s.design && og?.feasible && inst.pvKw > s.design.pvKw + 0.5) {
-    en.push(`A ${inst.pvKw} kW system (the most your connection allows) would earn Rs ${fmt(inst.tenYearNetPkr)} over 10 years vs Rs ${fmt(og.tenYearNetPkr)} for the recommended size.`);
-  }
-  if (s.quoteAudit) {
-    const crit = s.quoteAudit.findings.filter((f) => f.severity === "critical");
-    if (crit.length) {
-      en.push(`Installer quote: ${crit.length} critical issue(s) — ${crit.map((c) => c.message.en).join(" ")}`);
-      ur.push(`انسٹالر کوٹیشن میں ${crit.length} سنگین خامیاں ہیں۔`);
-    }
-  }
-  if (s.shading && s.shading.annualLossPct >= 3) {
-    en.push(`Shading costs about ${s.shading.annualLossPct.toFixed(1)}% of yearly output; raise the frame as shown on the job sheet.`);
-    ur.push(`سائے کی وجہ سے سالانہ پیداوار تقریباً ${s.shading.annualLossPct.toFixed(1)}٪ کم ہوتی ہے۔`);
-  }
-  if (!rec) en.push(`No recommendation yet.`);
-  return { en: en.join(" "), ur: ur.join(" ") || undefined };
+  const pb = best.paybackYears !== null ? `, ${best.paybackYears.toFixed(1)}-yr payback` : "";
+  const pbUr = best.paybackYears !== null ? `، ${best.paybackYears.toFixed(1)} سال میں واپسی` : "";
+  return {
+    en: pick(
+      [
+        `${short.en}: Rs ${fmt(best.capexPkr)}, saves Rs ${fmt(best.annualNetSavingsPkr)}/yr${pb}.`,
+        `${short.en}: Rs ${fmt(best.capexPkr)}${pb}.`,
+        `${short.en} is your best option.`,
+      ],
+      SUMMARY_MAX_EN,
+    ),
+    ur: pick(
+      [`${short.ur}: ${fmt(best.capexPkr)} روپے، سالانہ بچت ${fmt(best.annualNetSavingsPkr)} روپے${pbUr}۔`, `${short.ur} آپ کے لیے بہترین ہے۔`],
+      SUMMARY_MAX_UR,
+    ),
+  };
 }
 
 export function bestLabel(s: AuditState): string {
