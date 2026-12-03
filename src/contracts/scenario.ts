@@ -75,6 +75,22 @@ export const ScenarioResult = z.object({
 });
 export type ScenarioResult = z.infer<typeof ScenarioResult>;
 
+/** How the recommendation relates to the user's budget (only when a budget was given). */
+export const BudgetFit = z.object({
+  budgetPkr: Pkr,
+  /** The recommended option's upfront cost is within budget (5% slack). */
+  fits: z.boolean(),
+  /** Best option if money were no object, and what it costs. */
+  unconstrainedBest: ScenarioKind,
+  unconstrainedCapexPkr: Pkr,
+  /** How much more the unconstrained best needs (0 if it fits). */
+  shortfallPkr: Pkr,
+  /** Do the affordable step now (swaps / smaller system), add solar or batteries later. */
+  phased: z.boolean(),
+  note: Msg,
+});
+export type BudgetFit = z.infer<typeof BudgetFit>;
+
 export const Recommendation = z.object({
   best: ScenarioKind,
   /** Ordered: best first. */
@@ -82,5 +98,6 @@ export const Recommendation = z.object({
   rationale: Msg,
   /** Doing the swaps before solar shrinks the system — engine computes the combined option. */
   doSwapsFirst: z.boolean(),
+  budget: BudgetFit.optional(),
 });
 export type Recommendation = z.infer<typeof Recommendation>;
