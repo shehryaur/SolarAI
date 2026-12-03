@@ -11,6 +11,7 @@ import {
   Disco,
   ImageInput,
   MeterPhase,
+  Obstacle,
   Quote,
   QuoteLineItem,
   TariffCategory,
@@ -237,4 +238,95 @@ export async function readQuote(llm: LlmClient, images: ImageInput[], text?: str
     .filter((r) => r.success)
     .map((r) => r.data);
   return Quote.parse({ source: raw.source, items, totalPkr: nn(raw.totalPkr), rawText: text?.slice(0, 8000) });
+}
+
+// ───────────────────────── Roof photos → obstacles ─────────────────────────
+
+const ROOF_SYSTEM = `You look at photos taken from the middle of a Pakistani rooftop to find what could shade solar panels.
+Each photo is labelled with the direction the camera faced. Return ONE JSON object, no prose:
+{
+ "shade": "clear"|"some"|"heavy",   // overall, for panels on this roof
+ "obstacles": [{
+   "photo": int,                      // 1-based photo number
+   "label": string,                   // short, e.g. "neighbour's 2nd floor", "water tank", "tree", "parapet wall"
+   "centerXPct": 0-100,               // horizontal centre of the obstacle in the photo (0 = left edge)
+   "widthPct": 1-100,                 // how much of the photo's width it covers
+   "heightAboveRoofM": number,        // top of the obstacle above THIS roof's surface
+   "distanceM": number,               // horizontal distance from the camera
+   "confidence": 0-1
+ }],
+ "notes": [short strings, e.g. "photo 2 is too dark"]
+}
+Rules: only list things that rise above this roof (walls, tanks, stair rooms, buildings, trees, poles); ignore sky, clouds and things below roof level.
+Use visual cues for size: a storey is about 3 m, a door about 2.1 m, a parapet about 1 m, a typical roof water tank 1–1.5 m.
+Judge from what you see — if unsure, give your best estimate and lower the confidence. Same object seen in two photos: list it once, in the photo where it is most central.`;
+
+const RawRoof = z.object({
+  shade: z.enum(["clear", "some", "heavy"]).catch("some"),
+  obstacles: z
+    .array(
+      z.object({
+        photo: z.number().int().positive().catch(1),
+        label: z.string().max(120).catch("obstacle"),
+        centerXPct: z.number().catch(50),
+        widthPct: z.number().catch(10),
+        heightAboveRoofM: z.number().catch(0),
+        distanceM: z.number().catch(0),
+        confidence: z.number().min(0).max(1).catch(0.5),
+      }),
+    )
+    .default([]),
+  notes: z.array(z.string()).default([]),
+});
+export type RawRoofScan = z.infer<typeof RawRoof>;
+
+const FACING: Record<string, number> = { N: 0, E: 90, S: 180, W: 270 };
+/** "roof:E" → 90. Unknown labels default to south (where the panels face). */
+export function facingFromLabel(label?: string): number {
+  const k = label?.match(/roof:([NESW])/i)?.[1]?.toUpperCase();
+  return k ? FACING[k] : 180;
+}
+
+/** Half the horizontal field of view of a typical phone main camera held upright. */
+const HALF_FOV_DEG = 28;
+const clampN = (v: number, lo: number, hi: number) => Math.min(hi, Math.max(lo, v));
+
+/** Deterministic conversion of the model's estimates into shading obstacles (wide, honest ranges). */
+export function obstaclesFromRoofScan(raw: RawRoofScan, facings: number[]): Obstacle[] {
+  const out: Obstacle[] = [];
+  for (const [i, o] of raw.obstacles.entries()) {
+    if (o.photo < 1 || o.photo > facings.length) continue;
+    if (!(o.heightAboveRoofM > 0.2) || !(o.distanceM > 0)) continue;
+    const facing = facings[o.photo - 1];
+    const offset = ((clampN(o.centerXPct, 0, 100) - 50) / 50) * HALF_FOV_DEG;
+    const heightM = Math.round(clampN(o.heightAboveRoofM, 0.3, 40) * 10) / 10;
+    const distanceM = Math.round(clampN(o.distanceM, 1, 100) * 10) / 10;
+    // Photo estimates are rough: −40 % / +50 %, wider still when the model is unsure.
+    const spread = o.confidence >= 0.7 ? 1 : 1.5;
+    out.push({
+      id: `photo-${i + 1}`,
+      label: o.label.slice(0, 120),
+      azimuthDeg: Math.round((((facing + offset) % 360) + 360) % 360),
+      widthDeg: Math.round(clampN((o.widthPct / 100) * HALF_FOV_DEG * 2, 3, 120)),
+      distanceM,
+      heightM,
+      heightRangeM: [Math.round(heightM * Math.max(0.2, 1 - 0.4 * spread) * 10) / 10, Math.round(heightM * (1 + 0.5 * spread) * 10) / 10],
+      measurement: { method: "manual", heightM, distanceM },
+      photoRef: `roof photo ${o.photo}`,
+    });
+  }
+  return out.slice(0, 20);
+}
+
+export async function readRoofImages(llm: LlmClient, images: ImageInput[]): Promise<{ raw: RawRoofScan; obstacles: Obstacle[] }> {
+  const facings = images.map((i) => facingFromLabel(i.label));
+  const parts: UserPart[] = [];
+  for (const [i, image] of images.entries()) {
+    const dir = image.label?.match(/roof:([NESW])/i)?.[1]?.toUpperCase();
+    const name = dir ? { N: "north", E: "east (sunrise side)", S: "south (midday sun side)", W: "west (sunset side)" }[dir] : "unknown direction";
+    parts.push({ type: "text", text: `Photo ${i + 1}: camera facing ${name}.` }, img(image));
+  }
+  parts.push({ type: "text", text: "Find everything that could shade solar panels on this roof." });
+  const raw = await jsonCall(llm, ROOF_SYSTEM, parts, RawRoof);
+  return { raw, obstacles: obstaclesFromRoofScan(raw, facings) };
 }
