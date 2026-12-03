@@ -48,6 +48,8 @@ export const ApplianceItem = z.object({
   /** Share of this appliance's daily use that happens between ~9am–5pm (solar hours). */
   daytimeShare: Fraction,
   confirmedByUser: z.boolean().default(false),
+  /** True when guessed from bill units (no photo, nothing the user said). Shown as "rough estimate". */
+  estimated: z.boolean().optional(),
 });
 export type ApplianceItem = z.infer<typeof ApplianceItem>;
 
