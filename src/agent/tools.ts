@@ -468,18 +468,35 @@ const quoteAuditTool: ToolDef = {
 
 const marketTool: ToolDef = {
   name: "lookup_market",
-  description: "Look up current panel/inverter/battery prices (live OLX best-effort, else the dated store snapshot). Optional; use when the user asks about prices or a listing.",
+  description: "Look up live panel/inverter/battery prices from Facebook Marketplace, OLX Pakistan, and Daraz.pk (with dated store snapshot fallback). Use when checking prices or listings.",
   parameters: obj({ query: { type: "string" }, category: { type: "string" } }, ["query"]),
   async run(a, ctx) {
     const query = String(a.query ?? "").slice(0, 120);
     if (!query) return fail("query required");
     if (ctx.state.market.length >= 6) return fail("Market lookup limit reached for this audit — use the results you have");
-    const r = await lookupMarket(query, { category: a.category as never, timeoutMs: 4000, signal: ctx.signal });
+    const r = await lookupMarket(query, {
+      category: a.category as never,
+      city: ctx.state.site.city,
+      timeoutMs: 5000,
+      signal: ctx.signal,
+    });
     ctx.state.market.push({ ...r, listings: r.listings.slice(0, 8) });
     return {
       ok: true,
       summary: `Market "${query}": ${r.live ? `${r.listings.length} live listings` : "live lookup unavailable, used snapshot"}${r.snapshot ? ` (Rs ${r.snapshot.lowPkr}–${r.snapshot.highPkr} ${r.snapshot.unit})` : ""}`,
-      output: { live: r.live, snapshot: r.snapshot ?? null, listings: r.listings.slice(0, 5).map((l) => ({ title: l.title, pricePkr: l.pricePkr, condition: l.condition })) },
+      output: {
+        live: r.live,
+        sources: r.sources ?? null,
+        snapshot: r.snapshot ?? null,
+        listings: r.listings.slice(0, 6).map((l) => ({
+          source: l.source,
+          title: l.title,
+          pricePkr: l.pricePkr,
+          location: l.location,
+          condition: l.condition,
+          url: l.url,
+        })),
+      },
     };
   },
 };
