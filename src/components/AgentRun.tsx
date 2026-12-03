@@ -9,7 +9,7 @@ import { AgentTracePanel } from "./AgentTracePanel";
 
 const STAGES: Array<{ en: string; ur: string; tools: string[] }> = [
   { en: "Reading your bill", ur: "بل پڑھ رہے ہیں", tools: ["read_bill_photo", "identify_appliances", "set_facts", "read_quote"] },
-  { en: "Measuring sunlight", ur: "دھوپ کی پیمائش", tools: ["get_solar_resource", "compute_shading"] },
+  { en: "Measuring sunlight", ur: "دھوپ کی پیمائش", tools: ["get_solar_resource", "scan_roof_photos", "compute_shading"] },
   { en: "Understanding your usage", ur: "آپ کا استعمال", tools: ["analyze_load"] },
   { en: "Checking NEPRA rules", ur: "نیپرا قواعد", tools: ["check_rules"] },
   { en: "Comparing options", ur: "آپشنز کا موازنہ", tools: ["run_scenarios", "audit_quote", "lookup_market"] },
