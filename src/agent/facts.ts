@@ -1,5 +1,5 @@
 /** Fact handling shared by the LLM tools and the offline planner: missing-fact questions and answer application. */
-import { ApplianceCategory, MeterPhase, Site, TariffCategory, type AgentQuestion, type AnswerValue, type ApplianceItem } from "@/contracts";
+import { ApplianceCategory, MeterPhase, Site, TariffCategory, type AgentQuestion, type AnswerValue, type ApplianceItem, type QuickBillInput } from "@/contracts";
 import { itemFromCategory } from "@/engine/appliances";
 import type { AuditState } from "./state";
 
@@ -130,10 +130,13 @@ export function applyFact(s: AuditState, field: string, value: AnswerValue): str
         history: [],
         existingNetMetering: false,
       };
+      // Phase / sanctioned load the user typed before units existed land now.
+      if (s.billInput?.phase && s.billInput.phase !== "unknown") s.bill.phase = s.billInput.phase;
+      if (s.billInput?.sanctionedLoadKw) s.bill.sanctionedLoadKw = s.billInput.sanctionedLoadKw;
     } else if (key === "phase") {
-      const p = MeterPhase.safeParse(String(value));
-      if (!p.success) return "phase must be single|three|unknown";
-      s.bill.phase = p.data;
+      const p = normalisePhase(value);
+      if (!p) return "phase must be single|three|unknown";
+      s.bill.phase = p;
     } else if (key === "tariffCategory") {
       const t = TariffCategory.safeParse(String(value));
       if (!t.success) return `tariffCategory must be one of ${TariffCategory.options.join("|")}`;
@@ -157,6 +160,41 @@ export function applyFact(s: AuditState, field: string, value: AnswerValue): str
   if (!s.confirmed.includes(field)) s.confirmed.push(field);
   s.dirty = true;
   return null;
+}
+
+/** "3", "3-phase", "Three Phase", "three_phase", "3ph" → three; "1", "single-phase", "1ph" → single. */
+export function normalisePhase(value: AnswerValue): MeterPhase | null {
+  const v = String(value).trim().toLowerCase().replace(/[\s_-]+/g, "");
+  if (["3", "three", "3phase", "threephase", "3ph", "triple", "triplephase"].includes(v)) return "three";
+  if (["1", "single", "1phase", "singlephase", "1ph", "one", "onephase"].includes(v)) return "single";
+  if (["unknown", "notsure", "dontknow", "idk"].includes(v)) return "unknown";
+  return null;
+}
+
+/** Apply set_facts in a safe order: bill.currentUnits first (it creates the bill other bill.* fields need). */
+export function orderFacts<T extends { field: string }>(facts: T[]): T[] {
+  const rank = (f: string) => (f === "bill.currentUnits" ? 0 : f.startsWith("bill.") ? 2 : 1);
+  return facts.map((f, i) => ({ f, i })).sort((a, b) => rank(a.f.field) - rank(b.f.field) || a.i - b.i).map((x) => x.f);
+}
+
+/**
+ * Apply typed bill basics (units, phase, sanctioned load) as user-confirmed facts. Without units and
+ * without a bill, phase / load wait in s.billInput until a bill exists. Returns rejected entries.
+ */
+export function applyQuickBill(s: AuditState, q: QuickBillInput | undefined): string[] {
+  if (!q) return [];
+  s.billInput = { ...s.billInput, ...q };
+  const facts: { field: string; value: AnswerValue }[] = [];
+  if (q.currentUnits !== undefined) facts.push({ field: "bill.currentUnits", value: q.currentUnits });
+  if (q.phase !== undefined && q.phase !== "unknown") facts.push({ field: "bill.phase", value: q.phase });
+  if (q.sanctionedLoadKw !== undefined) facts.push({ field: "bill.sanctionedLoadKw", value: q.sanctionedLoadKw });
+  const errors: string[] = [];
+  for (const f of facts) {
+    if (!s.bill && f.field !== "bill.currentUnits") continue; // held in billInput
+    const e = applyFact(s, f.field, f.value);
+    if (e) errors.push(`${f.field}: ${e}`);
+  }
+  return errors;
 }
 
 export function setApplianceQuantity(s: AuditState, category: ApplianceCategory, quantity: number, overrides: Partial<ApplianceItem> = {}) {
