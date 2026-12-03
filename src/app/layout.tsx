@@ -22,7 +22,7 @@ const urdu = Noto_Nastaliq_Urdu({
 });
 
 export const metadata: Metadata = {
-  title: "Suraj — Solar Audit",
+  title: "Solar AI — Solar Audit",
   description: "Find the right rooftop solar for your home in Pakistan.",
 };
 
