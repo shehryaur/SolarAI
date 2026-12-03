@@ -6,6 +6,7 @@ import { FrameMeasurement, Generator, GeoPoint, RoofType, Site, SolarResource } 
 import { Obstacle, ShadingResult } from "./shading";
 import { Recommendation, RuleCheck, ScenarioResult, SystemDesign } from "./scenario";
 import { Quote, QuoteAudit } from "./quote";
+import { MarketLookupResult } from "./market";
 
 // ───────────────────────── Provider / BYOK ─────────────────────────
 
@@ -40,6 +41,7 @@ const SiteInput = z.object({
   structureHeightM: z.number().nonnegative().optional(),
   loadSheddingHoursPerDay: z.number().min(0).max(24).optional(),
   generator: Generator.optional(),
+  budgetPkr: z.number().nonnegative().max(100_000_000).optional(),
 });
 
 export const AuditInput = z.object({
@@ -47,6 +49,11 @@ export const AuditInput = z.object({
   billImages: z.array(ImageInput).max(3).default([]),
   applianceImages: z.array(ImageInput).max(12).default([]),
   quoteImages: z.array(ImageInput).max(3).default([]),
+  /**
+   * Roof photos taken from the middle of the roof. `label` carries the direction the camera faced:
+   * "roof:E" | "roof:S" | "roof:W" | "roof:N". The vision tool turns them into estimated obstacles.
+   */
+  roofImages: z.array(ImageInput).max(4).default([]),
   /** Pasted quote / OLX / FB Marketplace ad text. */
   quoteText: z.string().max(8000).optional(),
   /** Partial site WITHOUT defaults — unset fields stay unset so the agent knows to ask. */
@@ -106,6 +113,15 @@ export const VerifierIssue = z.object({
 });
 export type VerifierIssue = z.infer<typeof VerifierIssue>;
 
+/** What the AI saw in the roof photos (obstacles themselves go into shading.obstacles). */
+export const RoofScan = z.object({
+  shade: z.enum(["clear", "some", "heavy"]),
+  photos: z.number().int().nonnegative(),
+  obstaclesFound: z.number().int().nonnegative(),
+  notes: z.array(z.string().max(200)).max(6),
+});
+export type RoofScan = z.infer<typeof RoofScan>;
+
 export const AuditReport = z.object({
   id: z.string(),
   createdAt: z.string(),
@@ -118,6 +134,7 @@ export const AuditReport = z.object({
   site: Site,
   solar: SolarResource,
   shading: ShadingResult.optional(),
+  roofScan: RoofScan.optional(),
   rules: z.array(RuleCheck),
   scenarios: z.array(ScenarioResult),
   recommendation: Recommendation,
@@ -125,6 +142,11 @@ export const AuditReport = z.object({
   quote: Quote.optional(),
   quoteAudit: QuoteAudit.optional(),
   jobSheet: JobSheet.optional(),
+  /** Echo of the user's budget (same as site.budgetPkr); fit details in recommendation.budget. */
+  budgetPkr: z.number().nonnegative().optional(),
+  /** Live FB Marketplace / OLX / Daraz checks for the recommended design's parts. */
+  market: z.array(MarketLookupResult).optional(),
+  /** One sentence, ≤120 chars (en) / ≤160 (ur). */
   summary: Msg, // LLM prose — must not introduce numbers absent from the structured fields
   verifier: z.object({ passed: z.boolean(), rounds: z.number().int(), issues: z.array(VerifierIssue) }),
 });
