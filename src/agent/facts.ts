@@ -83,7 +83,7 @@ const num = (v: AnswerValue): number | undefined => {
 /**
  * Apply one answer/fact to state by dotted field path. Returns an error string if the value is invalid.
  * Supported: site.city, site.location ("lat,lng"), site.loadSheddingHoursPerDay, site.usableRoofAreaM2,
- * site.structureHeightM, site.panelTiltDeg, site.generator.owned, bill.<phase|sanctionedLoadKw|tariffCategory|currentUnits|existingNetMetering>,
+ * site.structureHeightM, site.panelTiltDeg, site.generator.owned, site.budgetPkr, bill.<phase|sanctionedLoadKw|tariffCategory|currentUnits|existingNetMetering>,
  * appliances.<category> (quantity), notes.
  */
 export function applyFact(s: AuditState, field: string, value: AnswerValue): string | null {
@@ -104,6 +104,10 @@ export function applyFact(s: AuditState, field: string, value: AnswerValue): str
       s.site.generator = owned
         ? { kva: 5, fuel: "petrol", litresPerHour: 1.5, fuelPricePkrPerLitre: 265, maintenancePkrPerYear: 15000, owned: true, ...(s.site.generator ?? {}) }
         : undefined;
+    } else if (key === "budgetPkr") {
+      const n = num(value);
+      if (n === undefined || n < 0 || n > 100_000_000) return "budgetPkr must be a rupee amount between 0 and 100,000,000";
+      s.site.budgetPkr = Math.round(n);
     } else if (key === "loadSheddingHoursPerDay" || key === "usableRoofAreaM2" || key === "structureHeightM" || key === "panelTiltDeg") {
       const n = num(value);
       const limits: Record<string, [number, number]> = { loadSheddingHoursPerDay: [0, 20], usableRoofAreaM2: [5, 2000], structureHeightM: [0, 5], panelTiltDeg: [0, 60] };
@@ -162,6 +166,8 @@ export function setApplianceQuantity(s: AuditState, category: ApplianceCategory,
   } else if (existing) {
     existing.quantity = quantity;
     existing.confirmedByUser = true;
+    existing.estimated = false;
+    if (existing.label === "Estimated from bill") existing.label = undefined;
     Object.assign(existing, overrides);
   } else {
     s.appliances.push({ ...itemFromCategory(category, quantity, `u-${category}`), confirmedByUser: true, ...overrides });
