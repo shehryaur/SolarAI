@@ -1,13 +1,13 @@
 /**
- * Persistence. Firestore when a GCP project is configured, otherwise an in-process store
- * (dev/tests). Stores the AuditRecord (what the UI reads) and the AuditState (agent memory).
+ * Persistence. Firestore when a GCP project is configured; otherwise a local JSON file store in
+ * `.solar-ai-data/` (survives dev-server restarts); in-memory under tests or DB_BACKEND=memory. Stores the AuditRecord (what the UI reads) and the AuditState (agent memory).
  * Never stores images or API keys — callers must not put them in either object.
  */
 import type { AuditRecord } from "@/contracts";
 import type { AuditState } from "@/agent/state";
 
 export interface AuditStore {
-  kind: "firestore" | "memory";
+  kind: "firestore" | "file" | "memory";
   getRecord(id: string): Promise<AuditRecord | null>;
   saveRecord(rec: AuditRecord): Promise<void>;
   getState(id: string): Promise<AuditState | null>;
@@ -31,6 +31,69 @@ class MemoryStore implements AuditStore {
   }
   async saveState(s: AuditState) {
     this.states.set(s.id, JSON.stringify(s));
+  }
+}
+
+/** Audit ids are UUIDs (or test ids). Anything else never touches the filesystem. */
+const SAFE_ID = /^[A-Za-z0-9_-]{1,80}$/;
+
+/**
+ * One JSON file per audit record / state under `dir`. Writes go to a temp file then rename, so a
+ * crash mid-write never leaves a half-written audit. Single-process local use only.
+ * Also keeps an in-memory copy: if the disk isn't writable (e.g. a read-only container), it warns
+ * once and carries on from memory — never worse than MemoryStore.
+ */
+class FileStore implements AuditStore {
+  kind = "file" as const;
+  private mem = new MemoryStore();
+  private diskOk = true;
+  constructor(private dir: string) {}
+  private async path(id: string, part: "record" | "state") {
+    if (!SAFE_ID.test(id)) return null;
+    const { join } = await import("node:path");
+    return join(this.dir, `${id}.${part}.json`);
+  }
+  private async read<T>(id: string, part: "record" | "state"): Promise<T | null> {
+    const cached = (part === "record" ? await this.mem.getRecord(id) : await this.mem.getState(id)) as T | null;
+    if (cached || !this.diskOk) return cached;
+    const file = await this.path(id, part);
+    if (!file) return null;
+    const { readFile } = await import("node:fs/promises");
+    try {
+      return JSON.parse(await readFile(file, "utf8")) as T;
+    } catch (e) {
+      if ((e as NodeJS.ErrnoException).code === "ENOENT") return null;
+      throw e;
+    }
+  }
+  private async write(id: string, part: "record" | "state", value: unknown) {
+    const file = await this.path(id, part);
+    if (!file) throw new Error("invalid audit id");
+    if (part === "record") await this.mem.saveRecord(value as AuditRecord);
+    else await this.mem.saveState(value as AuditState);
+    if (!this.diskOk) return;
+    const { mkdir, writeFile, rename } = await import("node:fs/promises");
+    try {
+      await mkdir(this.dir, { recursive: true });
+      const tmp = `${file}.${process.pid}.${Date.now()}.tmp`;
+      await writeFile(tmp, JSON.stringify(value), "utf8");
+      await rename(tmp, file);
+    } catch (e) {
+      this.diskOk = false;
+      console.warn(`[db] Can't write ${this.dir} (${(e as NodeJS.ErrnoException).code ?? "error"}) — keeping audits in memory only.`);
+    }
+  }
+  getRecord(id: string) {
+    return this.read<AuditRecord>(id, "record");
+  }
+  saveRecord(rec: AuditRecord) {
+    return this.write(rec.id, "record", rec);
+  }
+  getState(id: string) {
+    return this.read<AuditState>(id, "state");
+  }
+  saveState(s: AuditState) {
+    return this.write(s.id, "state", s);
   }
 }
 
@@ -80,11 +143,14 @@ const g = globalThis as unknown as { __auditStore?: AuditStore };
 export function getStore(): AuditStore {
   if (g.__auditStore) return g.__auditStore;
   const project = process.env.FIRESTORE_PROJECT_ID || process.env.GOOGLE_CLOUD_PROJECT;
-  const useFirestore = process.env.DB_BACKEND !== "memory" && !!project;
-  g.__auditStore = useFirestore ? new FirestoreStore(project as string, process.env.FIRESTORE_DATABASE_ID || undefined) : new MemoryStore();
-  if (!useFirestore && (process.env.K_SERVICE || process.env.NODE_ENV === "production")) {
-    // Cloud Run does not set GOOGLE_CLOUD_PROJECT: without FIRESTORE_PROJECT_ID audits live in one instance's memory.
-    console.warn("[db] Using in-memory audit store in production — set FIRESTORE_PROJECT_ID so audits survive restarts and scale-out.");
+  const memory = process.env.DB_BACKEND === "memory" || !!process.env.VITEST;
+  const useFirestore = !memory && !!project;
+  if (useFirestore) g.__auditStore = new FirestoreStore(project as string, process.env.FIRESTORE_DATABASE_ID || undefined);
+  else if (memory) g.__auditStore = new MemoryStore();
+  else g.__auditStore = new FileStore(process.env.DB_DIR || `${process.cwd()}/.solar-ai-data`);
+  if (!useFirestore && process.env.K_SERVICE) {
+    // Cloud Run's disk is per-instance and wiped on restart: without FIRESTORE_PROJECT_ID audits don't survive.
+    console.warn("[db] No Firestore on Cloud Run — set FIRESTORE_PROJECT_ID so audits survive restarts and scale-out.");
   }
   return g.__auditStore;
 }
@@ -93,4 +159,4 @@ export function getStore(): AuditStore {
 export function setStoreForTests(s: AuditStore | undefined) {
   g.__auditStore = s;
 }
-export { MemoryStore };
+export { FileStore, MemoryStore };
