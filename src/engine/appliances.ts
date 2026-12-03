@@ -170,6 +170,46 @@ export function buildLoadProfile(input: {
   };
 }
 
+/**
+ * Rough appliance mix for a home we only have a bill for (no photos, nothing the user said).
+ * Deterministic: a typical Pakistani base kit, fans scaled to summer units, and ACs to explain
+ * whatever summer consumption is left. Every item is marked `estimated` so the UI says so.
+ */
+export function estimateAppliancesFromBill(bill: Bill): ApplianceItem[] {
+  const byMonth: (number | undefined)[] = Array(12).fill(undefined);
+  for (const h of [...bill.history, { month: bill.billingMonth, units: bill.currentUnits }]) {
+    const m = Number(h.month.slice(5, 7)) - 1;
+    if (m >= 0 && m < 12 && h.units > 0) byMonth[m] = h.units;
+  }
+  const mean = (idx: number[]) => {
+    const v = idx.map((i) => byMonth[i]).filter((x): x is number => x !== undefined);
+    return v.length ? v.reduce((a, b) => a + b, 0) / v.length : undefined;
+  };
+  const peakSummer = mean([5, 6, 7]) ?? mean([3, 4, 8]); // Jun–Aug, else Apr/May/Sep
+  const anyMonth = mean([...Array(12).keys()]) ?? bill.currentUnits;
+  if (!anyMonth || anyMonth <= 0) return [];
+
+  const mk = (category: ApplianceCategory, quantity: number) =>
+    itemFromCategory(category, quantity, `est-${category}`, { label: "Estimated from bill", estimated: true });
+
+  const out: ApplianceItem[] = [mk("led_bulb", anyMonth < 150 ? 5 : 8), mk("led_tv", 1)];
+  if (anyMonth >= 100) out.push(mk("refrigerator_old", 1), mk("water_pump_0_5hp", 1), mk("iron", 1));
+  if (anyMonth >= 200) out.push(mk("washing_machine", 1));
+
+  const summer = peakSummer ?? anyMonth;
+  const fans = Math.min(7, Math.max(2, Math.round(2 + summer / 200)));
+  out.push(mk("ceiling_fan_old", fans));
+
+  // ACs only if we actually see summer units (a winter-only bill can't tell us).
+  if (peakSummer !== undefined) {
+    const summerModel = applianceMonthlyKwh(out)[6]; // July, all summer items on
+    const acMonthly = itemDailyKwh(mk("ac_1_5ton_non_inverter", 1)) * 31;
+    const acs = Math.min(5, Math.max(0, Math.round(((peakSummer - summerModel) * 0.9) / acMonthly)));
+    if (acs > 0) out.push(mk("ac_1_5ton_non_inverter", acs));
+  }
+  return out;
+}
+
 /** Essential load in kW (for battery backup sizing). */
 export function essentialKw(appliances: ApplianceItem[]): number {
   return appliances
