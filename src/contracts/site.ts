@@ -39,6 +39,8 @@ export const Site = z.object({
   structureHeightM: z.number().nonnegative().default(0.5),
   loadSheddingHoursPerDay: z.number().min(0).max(24).default(0),
   generator: Generator.optional(),
+  /** What the household can spend upfront, PKR. Sizing and the recommendation stay within it. */
+  budgetPkr: z.number().nonnegative().optional(),
 });
 export type Site = z.infer<typeof Site>;
 
