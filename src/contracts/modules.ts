@@ -41,7 +41,7 @@ export type GetSolarResource = (
 
 export type LookupMarket = (
   query: string,
-  opts?: { category?: PriceCategory; timeoutMs?: number; signal?: AbortSignal },
+  opts?: { category?: PriceCategory; city?: string; timeoutMs?: number; signal?: AbortSignal },
 ) => Promise<MarketLookupResult>;
 
 export type EstimateHeight = (m: HeightMeasurement) => {
