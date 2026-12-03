@@ -22,7 +22,7 @@ import { hasErrors, verifyReport } from "@/engine/verify";
 import { LlmError, type ChatSession, type LlmClient, type ToolCall, type ToolResult, type ToolSpec } from "@/llm";
 import type { AuditStore } from "@/db";
 import { getDemoProfile } from "./demo";
-import { applyFact, missingFactQuestions } from "./facts";
+import { applyFact, applyQuickBill, missingFactQuestions } from "./facts";
 import { SYSTEM_PROMPT, stateBriefing } from "./prompts";
 import { assembleReport, templateSummary } from "./report";
 import { newState, type AuditState } from "./state";
@@ -294,7 +294,7 @@ export async function* runAgent(req: AgentRequest, opts: RunOptions): AsyncGener
   async function* offlinePlanner(): AsyncGenerator<AgentEvent, void> {
     let n = 0;
     const call = (name: string, args: Record<string, unknown> = {}) => exec({ id: `plan-${++n}`, name, args });
-    if (!state.bill && images.bill.length && opts.llm) yield* call("read_bill_photo");
+    if (images.bill.length && opts.llm && !state.imagesRead.bill) yield* call("read_bill_photo");
     if (state.demoProfile && state.bill) yield* call("read_bill_photo");
     if (images.appliances.length && opts.llm && !state.imagesRead.appliances) yield* call("identify_appliances");
     if ((state.quoteText || (images.quote.length && opts.llm)) && !state.quote) yield* call("read_quote");
@@ -340,6 +340,7 @@ function seedState(s: AuditState, input: AuditInput) {
   if (input.frame) s.frame = input.frame;
   if (input.notes) s.notes = [s.notes, input.notes].filter(Boolean).join("\n");
   if (input.quoteText) s.quoteText = input.quoteText;
+  applyQuickBill(s, input.bill);
 }
 
 /** Numbers the LLM may quote, offered when the verifier rejects a summary. */
