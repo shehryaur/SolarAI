@@ -777,7 +777,7 @@ export function SolarAuditApp() {
 
             {/* ── Live Tracked Location ── */}
             {!locationGateBlocking && step === "location" && location && (
-              <StepBody title={t(lang, "Live location tracked", "آپ کا لائیو مقام")} art={<StreetArt className="h-32" />}>
+              <StepBody title={(locSource === "city" ? t(lang, "Your location", "آپ کا مقام") : t(lang, "Live location tracked", "آپ کا لائیو مقام"))} art={<StreetArt className="h-32" />}>
                 <div className="card space-y-4">
                   <div className="flex items-start gap-3">
                     <span className="mt-0.5 flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-green-soft text-green-deep">
