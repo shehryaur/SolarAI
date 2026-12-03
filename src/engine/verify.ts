@@ -10,6 +10,8 @@ import { TARIFFS } from "./data";
 import { netBillingCapKw } from "./nepra2026";
 
 const EPS = 1; // kWh / PKR rounding slack
+export const SUMMARY_MAX_EN = 120;
+export const SUMMARY_MAX_UR = 160;
 
 export function verifyReport(r: Omit<AuditReport, "verifier">): VerifierIssue[] {
   const issues: VerifierIssue[] = [];
@@ -67,6 +69,14 @@ export function verifyReport(r: Omit<AuditReport, "verifier">): VerifierIssue[] 
     warn("BILL_CHECK", `Bill check: ${r.billCheck.status} — ${r.billCheck.issues.join("; ")}`, "billCheck");
   if (TARIFFS.residential.status !== "verified") warn("TARIFF_UNVERIFIED", "Residential slab rates are placeholders pending manual verification.", "rules");
   if (r.quoteAudit?.matchesDesign === false) warn("QUOTE_DESIGN_MISMATCH", "The installer quote does not match the recommended design.", "quoteAudit");
+
+  // ── short summary: one sentence the results screen can show as-is ──
+  const LIMIT = { en: SUMMARY_MAX_EN, ur: SUMMARY_MAX_UR } as const;
+  for (const lang of ["en", "ur"] as const) {
+    const text = r.summary[lang]?.trim();
+    if (!text) continue;
+    if (text.length > LIMIT[lang]) err("SUMMARY_TOO_LONG", `summary.${lang} is ${text.length} chars; max ${LIMIT[lang]} (one short sentence)`, `summary.${lang}`);
+  }
 
   // ── grounded summary ──
   const grounded = groundedNumbers(r);
