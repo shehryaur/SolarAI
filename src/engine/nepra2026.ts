@@ -49,8 +49,8 @@ export function checkRules(ctx: RuleContext, tariffs: TariffTable = TARIFFS): Ru
     code: "EXPORT_RATE_NAEPP",
     severity: "info",
     message: {
-      en: `New systems are credited Rs ${nb.naeppPkrPerKwh}/unit for exported electricity, while imported units cost the full tariff. Size for self-use, not for export.`,
-      ur: `نئے سسٹم کو گرڈ کو دی گئی بجلی پر صرف ${nb.naeppPkrPerKwh} روپے فی یونٹ ملتے ہیں، جبکہ لی گئی بجلی پوری قیمت پر ہے۔ سسٹم اپنی ضرورت کے مطابق بنائیں۔`,
+      en: `Exports earn only Rs ${nb.naeppPkrPerKwh}/unit — size for self-use.`,
+      ur: `گرڈ کو دی گئی بجلی پر صرف ${nb.naeppPkrPerKwh} روپے فی یونٹ — اپنی ضرورت جتنا سسٹم لگائیں۔`,
     },
     sourceRef: `${refs.netBilling}; ${refs.naepp}`,
   });
@@ -60,8 +60,8 @@ export function checkRules(ctx: RuleContext, tariffs: TariffTable = TARIFFS): Ru
       code: "LEGACY_NET_METERING_GRANDFATHERED",
       severity: "info",
       message: {
-        en: `Existing net-metering agreement keeps legacy terms (Rs ${nb.napppLegacyPkrPerKwh}/unit) until expiry — a material modification (e.g. adding capacity) can move you to net billing.`,
-        ur: `پرانا نیٹ میٹرنگ معاہدہ ختم ہونے تک پرانی شرائط پر رہے گا — سسٹم بڑھانے سے نئی نیٹ بلنگ لاگو ہو سکتی ہے۔`,
+        en: `Your old net-metering deal (Rs ${nb.napppLegacyPkrPerKwh}/unit) stays until expiry — adding capacity can end it.`,
+        ur: `پرانا نیٹ میٹرنگ معاہدہ مدت تک برقرار — سسٹم بڑھانے سے ختم ہو سکتا ہے۔`,
       },
       sourceRef: refs.grandfathering,
     });
@@ -74,12 +74,12 @@ export function checkRules(ctx: RuleContext, tariffs: TariffTable = TARIFFS): Ru
       message: {
         en:
           ctx.phase === "single"
-            ? "Net billing needs a 3-phase connection. On your single-phase meter an on-grid export system cannot be approved until the DISCO converts it to 3-phase."
-            : "Meter phase unknown — net billing needs a 3-phase connection. Check the bill or meter.",
+            ? "Net billing needs a 3-phase meter; yours is single-phase."
+            : "Net billing needs a 3-phase meter — check yours.",
         ur:
           ctx.phase === "single"
-            ? "نیٹ بلنگ کے لیے تھری فیز کنکشن ضروری ہے۔ سنگل فیز میٹر پر آن گرڈ سسٹم منظور نہیں ہوگا۔"
-            : "میٹر کا فیز معلوم نہیں — نیٹ بلنگ کے لیے تھری فیز ضروری ہے۔",
+            ? "نیٹ بلنگ کے لیے تھری فیز میٹر ضروری ہے؛ آپ کا سنگل فیز ہے۔"
+            : "نیٹ بلنگ کے لیے تھری فیز میٹر ضروری ہے — اپنا میٹر چیک کریں۔",
       },
       sourceRef: refs.netBilling,
     });
@@ -92,8 +92,8 @@ export function checkRules(ctx: RuleContext, tariffs: TariffTable = TARIFFS): Ru
         code: "NET_BILLING_CAP_SANCTIONED_LOAD",
         severity: "block",
         message: {
-          en: `Proposed ${round1(ctx.proposedPvKw)} kW exceeds the net-billing cap of ${round1(cap)} kW (1× sanctioned load of ${round1(ctx.sanctionedLoadKw)} kW).`,
-          ur: `مجوزہ ${round1(ctx.proposedPvKw)} کلوواٹ، منظور شدہ لوڈ ${round1(ctx.sanctionedLoadKw)} کلوواٹ کی حد سے زیادہ ہے۔`,
+          en: `${round1(ctx.proposedPvKw)} kW is over your ${round1(cap)} kW net-billing limit.`,
+          ur: `${round1(ctx.proposedPvKw)} کلوواٹ آپ کی ${round1(cap)} کلوواٹ حد سے زیادہ ہے۔`,
         },
         sourceRef: refs.netBilling,
       });
@@ -101,8 +101,8 @@ export function checkRules(ctx: RuleContext, tariffs: TariffTable = TARIFFS): Ru
         code: "SANCTIONED_LOAD_EXTENSION_NEEDED",
         severity: "warn",
         message: {
-          en: `To connect ${round1(ctx.proposedPvKw)} kW you must first apply for a sanctioned-load extension, or reduce the system to ${round1(cap)} kW.`,
-          ur: `اتنا بڑا سسٹم لگانے کے لیے پہلے منظور شدہ لوڈ بڑھوائیں، یا سسٹم ${round1(cap)} کلوواٹ تک رکھیں۔`,
+          en: `Raise your sanctioned load first, or keep it to ${round1(cap)} kW.`,
+          ur: `پہلے منظور شدہ لوڈ بڑھوائیں، یا سسٹم ${round1(cap)} کلوواٹ تک رکھیں۔`,
         },
         sourceRef: refs.netBilling,
       });
@@ -112,8 +112,8 @@ export function checkRules(ctx: RuleContext, tariffs: TariffTable = TARIFFS): Ru
         code: "DISCO_DIRECT_APPROVAL_25KW",
         severity: "info",
         message: {
-          en: `Systems up to ${nb.directDiscoApprovalMaxKw} kW are approved directly by the DISCO (no NEPRA concurrence).`,
-          ur: `${nb.directDiscoApprovalMaxKw} کلوواٹ تک کے سسٹم کی منظوری براہِ راست بجلی کمپنی دیتی ہے۔`,
+          en: `Up to ${nb.directDiscoApprovalMaxKw} kW is approved by your DISCO directly.`,
+          ur: `${nb.directDiscoApprovalMaxKw} کلوواٹ تک منظوری براہِ راست بجلی کمپنی دیتی ہے۔`,
         },
         sourceRef: refs.discoApproval,
       });
@@ -125,8 +125,8 @@ export function checkRules(ctx: RuleContext, tariffs: TariffTable = TARIFFS): Ru
       code: "TOU_METER_REQUIRED",
       severity: "warn",
       message: {
-        en: `Sanctioned load ≥${tariffs.residential.touRequiredAtSanctionedLoadKw} kW normally requires a time-of-use (peak/off-peak) meter; your bill shows a different tariff — confirm with the DISCO.`,
-        ur: `${tariffs.residential.touRequiredAtSanctionedLoadKw} کلوواٹ یا زیادہ لوڈ پر عام طور پر پیک/آف پیک میٹر لازمی ہوتا ہے — بجلی کمپنی سے تصدیق کریں۔`,
+        en: `${tariffs.residential.touRequiredAtSanctionedLoadKw} kW+ load usually needs a peak/off-peak meter — ask your DISCO.`,
+        ur: `${tariffs.residential.touRequiredAtSanctionedLoadKw} کلوواٹ+ لوڈ پر پیک/آف پیک میٹر لازمی — بجلی کمپنی سے پوچھیں۔`,
       },
       sourceRef: "DISCO tariff terms (residential A-1)",
     });
@@ -138,8 +138,8 @@ export function checkRules(ctx: RuleContext, tariffs: TariffTable = TARIFFS): Ru
       code: "PROTECTED_STATUS_AT_RISK",
       severity: "warn",
       message: {
-        en: `You are close to ${max} units in some months — crossing it once removes protected status for 6 months.`,
-        ur: `کچھ مہینوں میں یونٹ ${max} کے قریب ہیں — ایک بار بھی حد پار ہوئی تو 6 ماہ کے لیے پروٹیکٹڈ رعایت ختم ہو جائے گی۔`,
+        en: `Near ${max} units — crossing it once loses protected rates for 6 months.`,
+        ur: `یونٹ ${max} کے قریب — حد پار ہوئی تو 6 ماہ پروٹیکٹڈ رعایت ختم۔`,
       },
       sourceRef: "Residential protected-consumer criteria",
     });
