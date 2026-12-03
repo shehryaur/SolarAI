@@ -10,12 +10,14 @@ import {
   Sparkles,
   ExternalLink,
   AlertTriangle,
+  MapPin,
 } from "lucide-react";
 import pricesRaw from "@data/prices-snapshot.json";
 import {
   PriceSnapshot,
   type AiProvider,
   type Language,
+  type MarketListing,
   type MarketLookupResult,
   type Quote,
   type QuoteAudit,
@@ -24,23 +26,45 @@ import {
 import { auditQuote, parseQuoteTextBasic } from "@/engine/quote";
 import { compressImageFile, type ClientImageAttachment } from "./imageUtils";
 
-const SAMPLE_RISKY_QUOTE = `10x Longi 585W Bifacial Panels - Rs 140,000
-1x 6kW Hybrid Inverter - Rs 165,000
-Standard L2 Stand + Installation
-DC Cable 2.5mm wire 30m
-Total: Rs 360,000`;
-
-const SAMPLE_FB_AD = `URGENT SALE: 8 pieces Jinko 585W N-type solar panels Rs 96,000 only Lahore! Fresh container lot, send Rs 15,000 advance on Easypaisa to book delivery today.`;
-
 interface QuoteAuditorPanelProps {
   quoteText: string;
   onQuoteTextChange: (t: string) => void;
   quoteImages: ClientImageAttachment[];
   onQuoteImagesChange: (imgs: ClientImageAttachment[]) => void;
   design?: SystemDesign;
+  city?: string;
   provider: AiProvider;
   apiKey: string;
   lang: Language;
+}
+
+const SOURCE_META: Record<
+  MarketListing["source"],
+  { label: string; badgeClass: string }
+> = {
+  fb_marketplace: { label: "FB Marketplace", badgeClass: "bg-blue-50 text-blue-700" },
+  fb_marketplace_paste: { label: "FB Ad", badgeClass: "bg-blue-50 text-blue-700" },
+  olx: { label: "OLX", badgeClass: "bg-emerald-50 text-emerald-700" },
+  daraz: { label: "Daraz", badgeClass: "bg-orange-50 text-orange-700" },
+  store: { label: "Store", badgeClass: "bg-zinc-100 text-zinc-700" },
+  manual: { label: "Manual", badgeClass: "bg-zinc-100 text-zinc-700" },
+};
+
+function isAllowedListingUrl(url?: string): url is string {
+  if (!url) return false;
+  try {
+    const parsed = new URL(url);
+    return (
+      parsed.protocol === "https:" &&
+      (parsed.hostname === "www.facebook.com" ||
+        parsed.hostname === "www.olx.com.pk" ||
+        parsed.hostname === "olx.com.pk" ||
+        parsed.hostname === "www.daraz.pk" ||
+        parsed.hostname === "daraz.pk")
+    );
+  } catch {
+    return false;
+  }
 }
 
 export function QuoteAuditorPanel({
@@ -49,16 +73,18 @@ export function QuoteAuditorPanel({
   quoteImages,
   onQuoteImagesChange,
   design,
+  city,
   provider,
   apiKey,
   lang,
 }: QuoteAuditorPanelProps) {
-  const [sourceMode, setSourceMode] = useState<"installer_quote" | "fb_marketplace_paste" | "olx_lookup">(
+  const [sourceMode, setSourceMode] = useState<"installer_quote" | "fb_marketplace_paste" | "market_lookup">(
     "installer_quote",
   );
-  const [olxQuery, setOlxQuery] = useState("longi 585w solar panel");
-  const [olxResult, setOlxResult] = useState<MarketLookupResult | null>(null);
-  const [olxLoading, setOlxLoading] = useState(false);
+  const [marketQuery, setMarketQuery] = useState("longi 585w solar panel");
+  const [marketResult, setMarketResult] = useState<MarketLookupResult | null>(null);
+  const [marketLoading, setMarketLoading] = useState(false);
+  const [marketError, setMarketError] = useState<string | null>(null);
 
   const [aiAuditResult, setAiAuditResult] = useState<{ quote: Quote; audit: QuoteAudit } | null>(
     null,
@@ -79,18 +105,24 @@ export function QuoteAuditorPanel({
 
   const activeAudit = aiAuditResult ?? localAudit;
 
-  async function runOlxLookup() {
-    setOlxLoading(true);
+  async function runMarketLookup() {
+    if (!marketQuery.trim()) return;
+    setMarketLoading(true);
+    setMarketError(null);
     try {
-      const res = await fetch(`/api/market?q=${encodeURIComponent(olxQuery)}`);
-      if (res.ok) {
-        const data = (await res.json()) as MarketLookupResult;
-        setOlxResult(data);
+      const params = new URLSearchParams({ q: marketQuery.trim() });
+      if (city?.trim()) params.set("city", city.trim());
+      const res = await fetch(`/api/market?${params.toString()}`);
+      if (!res.ok) {
+        const err = (await res.json().catch(() => null)) as { error?: string } | null;
+        throw new Error(err?.error ?? `HTTP ${res.status}`);
       }
-    } catch {
-      // Handled gracefully
+      const data = (await res.json()) as MarketLookupResult;
+      setMarketResult(data);
+    } catch (err) {
+      setMarketError(err instanceof Error ? err.message : "Could not fetch live prices.");
     } finally {
-      setOlxLoading(false);
+      setMarketLoading(false);
     }
   }
 
@@ -148,14 +180,19 @@ export function QuoteAuditorPanel({
               {lang === "ur" ? "کہاں سے؟" : "What are you checking?"}
             </h3>
           </div>
+          {city && (
+            <span className="inline-flex items-center gap-1 rounded-full bg-green-soft px-2.5 py-1 text-[11px] font-medium text-green-deep">
+              <MapPin className="h-3 w-3" /> {city}
+            </span>
+          )}
         </div>
 
         <div className="mt-3 flex flex-wrap gap-2">
           {(
             [
-              ["installer_quote", "Quote"],
-              ["fb_marketplace_paste", "Facebook ad"],
-              ["olx_lookup", "OLX prices"],
+              ["installer_quote", lang === "ur" ? "کوٹیشن" : "Quote"],
+              ["fb_marketplace_paste", lang === "ur" ? "فیس بک اشتہار" : "Facebook ad"],
+              ["market_lookup", lang === "ur" ? "لائیو مارکیٹ" : "Live FB / OLX / Daraz"],
             ] as const
           ).map(([id, label]) => (
             <button
@@ -176,78 +213,124 @@ export function QuoteAuditorPanel({
           ))}
         </div>
 
-        {/* OLX Lookup Tab */}
-        {sourceMode === "olx_lookup" ? (
+        {/* Live Marketplace Lookup Tab */}
+        {sourceMode === "market_lookup" ? (
           <div className="mt-4 space-y-3">
-            <div className="flex gap-2">
+            <form
+              className="flex gap-2"
+              onSubmit={(e) => {
+                e.preventDefault();
+                runMarketLookup();
+              }}
+            >
               <input
                 type="text"
-                value={olxQuery}
-                onChange={(e) => setOlxQuery(e.target.value)}
-                placeholder="e.g. longi 585w panel"
+                value={marketQuery}
+                onChange={(e) => setMarketQuery(e.target.value)}
+                placeholder="e.g. longi 585w panel, 6kw hybrid inverter"
                 className="flex-1 rounded-2xl border border-line bg-soft px-3 py-2 text-xs"
               />
               <button
-                type="button"
-                onClick={runOlxLookup}
-                disabled={olxLoading}
+                type="submit"
+                disabled={marketLoading || !marketQuery.trim()}
                 className="inline-flex items-center gap-1.5 rounded-2xl bg-ink px-4 py-2 text-xs font-semibold text-white hover:bg-ink/90 disabled:opacity-50"
               >
                 <Search className="h-3.5 w-3.5" />
-                {olxLoading ? "…" : "Search"}
+                {marketLoading ? "…" : lang === "ur" ? "تلاش" : "Search"}
               </button>
-            </div>
+            </form>
 
-            {olxResult && (
-              <div className="space-y-2 rounded-2xl border border-line bg-soft p-3">
+            {marketError && (
+              <div className="rounded-2xl bg-red-50 p-2.5 text-xs text-red-800">{marketError}</div>
+            )}
+
+            {marketResult && (
+              <div className="space-y-2.5 rounded-2xl border border-line bg-soft p-3">
                 <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
                   <span className="font-semibold text-ink">
-                    {olxResult.live ? "Live on OLX" : "Saved prices"}
+                    {marketResult.live
+                      ? `${marketResult.listings.length} live listings found`
+                      : "No live listings returned"}
+                  </span>
+                  <span className="text-[11px] text-muted">
+                    {new Date(marketResult.fetchedAt).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}
                   </span>
                 </div>
 
-                {olxResult.snapshot && (
-                  <div className="rounded-lg bg-white p-2.5 text-xs border border-line">
-                    <div className="font-semibold text-zinc-700">
-                      Typical price
-                    </div>
+                {/* Per-source status */}
+                {marketResult.sources && marketResult.sources.length > 0 && (
+                  <div className="flex flex-wrap gap-1.5">
+                    {marketResult.sources.map((src) => (
+                      <span
+                        key={src.name}
+                        title={src.error}
+                        className={`rounded-full px-2.5 py-0.5 text-[11px] font-medium ${
+                          src.live
+                            ? "bg-emerald-50 text-emerald-700"
+                            : "bg-zinc-200/70 text-zinc-600"
+                        }`}
+                      >
+                        {src.name === "facebook" ? "Facebook" : src.name === "olx" ? "OLX" : "Daraz"}:{" "}
+                        {src.live ? `${src.count} live` : "blocked / 0"}
+                      </span>
+                    ))}
+                  </div>
+                )}
+
+                {marketResult.snapshot && (
+                  <div className="rounded-xl border border-line bg-white p-2.5 text-xs">
+                    <div className="font-semibold text-zinc-700">2026 Market Reference</div>
                     <div className="mt-1 tabular-nums text-ink">
-                      Rs {olxResult.snapshot.lowPkr.toLocaleString()}–{olxResult.snapshot.highPkr.toLocaleString()}{" "}
-                      <span className="text-muted">({olxResult.snapshot.unit})</span>
+                      Rs {marketResult.snapshot.lowPkr.toLocaleString()}–{marketResult.snapshot.highPkr.toLocaleString()}{" "}
+                      <span className="text-muted">({marketResult.snapshot.unit})</span>
                     </div>
                   </div>
                 )}
 
-                {olxResult.error && (
-                  <div className="text-[11px] text-green-deep">{olxResult.error}</div>
+                {marketResult.error && (
+                  <div className="text-[11px] text-amber-800">{marketResult.error}</div>
                 )}
 
-                {olxResult.listings.length > 0 && (
+                {marketResult.listings.length > 0 && (
                   <div className="space-y-1.5">
-                    {olxResult.listings.map((item, i) => (
-                      <div
-                        key={i}
-                        className="flex items-center justify-between rounded-lg bg-white px-3 py-2 text-xs border border-line"
-                      >
-                        <div>
-                          <div className="font-semibold text-ink">{item.title}</div>
-                          <div className="tabular-nums text-[11px] text-muted">
-                            {item.pricePkr ? `Rs ${item.pricePkr.toLocaleString()}` : "Price unlisted"}
-                            {item.specValue ? ` · ${item.specValue}${item.specUnit}` : ""}
+                    {marketResult.listings.map((item, i) => {
+                      const meta = SOURCE_META[item.source];
+                      return (
+                        <div
+                          key={`${item.source}-${i}`}
+                          className="flex items-start justify-between gap-2 rounded-xl border border-line bg-white px-3 py-2 text-xs"
+                        >
+                          <div className="min-w-0 flex-1">
+                            <div className="flex flex-wrap items-center gap-1.5">
+                              <span className={`rounded-full px-2 py-0.5 text-[10px] font-semibold ${meta.badgeClass}`}>
+                                {meta.label}
+                              </span>
+                              {item.condition !== "unknown" && (
+                                <span className="rounded-full bg-soft px-2 py-0.5 text-[10px] capitalize text-muted">
+                                  {item.condition}
+                                </span>
+                              )}
+                            </div>
+                            <div className="mt-1 font-semibold text-ink">{item.title}</div>
+                            <div className="mt-0.5 tabular-nums text-[11px] text-muted">
+                              {item.pricePkr ? `Rs ${item.pricePkr.toLocaleString()}` : "Price unlisted"}
+                              {item.specValue ? ` · ${item.specValue}${item.specUnit}` : ""}
+                              {item.location ? ` · ${item.location}` : ""}
+                            </div>
                           </div>
+                          {isAllowedListingUrl(item.url) && (
+                            <a
+                              href={item.url}
+                              target="_blank"
+                              rel="noopener noreferrer"
+                              className="inline-flex shrink-0 items-center gap-1 rounded-full bg-soft px-2.5 py-1 text-[11px] font-semibold text-green-deep hover:underline"
+                            >
+                              Open <ExternalLink className="h-3 w-3" />
+                            </a>
+                          )}
                         </div>
-                        {item.url && item.url.startsWith("https://www.olx.com.pk/") && (
-                          <a
-                            href={item.url}
-                            target="_blank"
-                            rel="noopener noreferrer"
-                            className="inline-flex items-center gap-1 text-green-deep hover:underline"
-                          >
-                            OLX <ExternalLink className="h-3 w-3" />
-                          </a>
-                        )}
-                      </div>
-                    ))}
+                      );
+                    })}
                   </div>
                 )}
               </div>
@@ -256,31 +339,6 @@ export function QuoteAuditorPanel({
         ) : (
           /* Quote or FB Marketplace Paste / Screenshot */
           <div className="mt-4 space-y-3">
-            <div className="flex flex-wrap gap-2">
-              <button
-                type="button"
-                onClick={() => {
-                  setSourceMode("installer_quote");
-                  onQuoteTextChange(SAMPLE_RISKY_QUOTE);
-                  setAiAuditResult(null);
-                }}
-                className="chip"
-              >
-                Sample quote
-              </button>
-              <button
-                type="button"
-                onClick={() => {
-                  setSourceMode("fb_marketplace_paste");
-                  onQuoteTextChange(SAMPLE_FB_AD);
-                  setAiAuditResult(null);
-                }}
-                className="chip"
-              >
-                Sample ad
-              </button>
-            </div>
-
             <textarea
               rows={4}
               value={quoteText}
@@ -290,8 +348,8 @@ export function QuoteAuditorPanel({
               }}
               placeholder={
                 sourceMode === "fb_marketplace_paste"
-                  ? "Paste the ad text…"
-                  : "Paste the quote…"
+                  ? "Paste the Facebook Marketplace / OLX ad text here…"
+                  : "Paste your installer quotation text here…"
               }
               className="w-full rounded-2xl border border-line bg-soft p-3 text-xs text-ink focus:border-green focus:outline-none"
             />
@@ -358,7 +416,7 @@ export function QuoteAuditorPanel({
       </div>
 
       {/* Audit Verdict Display */}
-      {activeAudit && sourceMode !== "olx_lookup" && (
+      {activeAudit && sourceMode !== "market_lookup" && (
         <div className="rounded-[24px] bg-card p-4">
           <div className="flex flex-wrap items-center justify-between gap-2 border-b border-line pb-3">
             <div className="flex items-center gap-2">
