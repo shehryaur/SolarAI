@@ -21,6 +21,7 @@ export async function GET(req: NextRequest) {
   }
 
   const query = (sp.get("q") ?? "solar panel 585w").slice(0, 120);
+  const city = (sp.get("city") ?? "").slice(0, 60).trim() || undefined;
   const categoryRaw = sp.get("category");
   const parsedCategory = categoryRaw ? PriceCategory.safeParse(categoryRaw) : null;
 
@@ -30,7 +31,8 @@ export async function GET(req: NextRequest) {
 
   const result = await lookupMarket(query, {
     category: parsedCategory?.success ? parsedCategory.data : undefined,
-    timeoutMs: 3800,
+    city,
+    timeoutMs: 5000,
     signal: req.signal,
   });
 
