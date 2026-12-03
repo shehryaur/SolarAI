@@ -12,6 +12,7 @@ import type {
   Language,
   LoadProfile,
   MarketLookupResult,
+  QuickBillInput,
   RoofScan,
   Obstacle,
   Quote,
@@ -38,6 +39,8 @@ export interface AuditState {
   demoProfile?: string;
   notes?: string;
   quoteText?: string;
+  /** Bill basics the user typed; re-applied over anything read from a bill photo. */
+  billInput?: QuickBillInput;
 
   imagesRead: { bill: boolean; appliances: boolean; quote: boolean; roof?: boolean };
 
