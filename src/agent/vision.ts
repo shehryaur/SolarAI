@@ -330,3 +330,113 @@ export async function readRoofImages(llm: LlmClient, images: ImageInput[]): Prom
   const raw = await jsonCall(llm, ROOF_SYSTEM, parts, RawRoof);
   return { raw, obstacles: obstaclesFromRoofScan(raw, facings) };
 }
+
+// ───────────────────────── Roof video frames → obstacles + boxes ─────────────────────────
+
+const FRAMES_SYSTEM = `You look at frames from a slow 360° phone video taken from the middle of a Pakistani rooftop, to find what could shade solar panels.
+Each frame is labelled with the compass direction the camera faced. Return ONE JSON object, no prose:
+{
+ "shade": "clear"|"some"|"heavy",
+ "obstacles": [{
+   "frame": int,                      // 1-based frame number where the object is most central
+   "label": string,                   // short: "water tank", "neighbour's 2nd floor", "tree", "stair room"
+   "box": {"x": 0-100, "y": 0-100, "w": 1-100, "h": 1-100},  // bounding box, % of frame width/height from top-left
+   "heightAboveRoofM": number,        // top of the object above THIS roof's surface
+   "distanceM": number,               // horizontal distance from the camera
+   "confidence": 0-1
+ }],
+ "notes": [short strings]
+}
+Rules: only things that rise above this roof (walls, tanks, stair rooms, buildings, trees, poles); ignore sky and anything below roof level.
+Size cues: a storey ≈ 3 m, a door ≈ 2.1 m, a parapet ≈ 1 m, a roof water tank 1–1.5 m. If unsure, estimate and lower confidence.
+An object seen in several frames: list it once.`;
+
+const RawFrames = z.object({
+  shade: z.enum(["clear", "some", "heavy"]).catch("some"),
+  obstacles: z
+    .array(
+      z.object({
+        frame: z.number().int().positive().catch(1),
+        label: z.string().max(120).catch("obstacle"),
+        box: z.object({ x: z.number().catch(40), y: z.number().catch(30), w: z.number().catch(20), h: z.number().catch(30) }).catch({ x: 40, y: 30, w: 20, h: 30 }),
+        heightAboveRoofM: z.number().catch(0),
+        distanceM: z.number().catch(0),
+        confidence: z.number().min(0).max(1).catch(0.5),
+      }),
+    )
+    .default([]),
+  notes: z.array(z.string()).default([]),
+});
+export type RawFrameScan = z.infer<typeof RawFrames>;
+
+export interface RoofBox {
+  frame: number; // 1-based
+  label: string;
+  xPct: number;
+  yPct: number;
+  wPct: number;
+  hPct: number;
+  heightM: number;
+  distanceM: number;
+  obstacleId: string;
+}
+
+export interface FrameScan {
+  shade: "clear" | "some" | "heavy";
+  obstacles: Obstacle[];
+  boxes: RoofBox[];
+  notes: string[];
+}
+
+/** Deterministic: model boxes + compass headings → shading obstacles and drawable boxes. */
+export function roofScanFromFrames(raw: RawFrameScan, headings: (number | undefined)[]): FrameScan {
+  const facings = headings.map((h) => (typeof h === "number" && Number.isFinite(h) ? ((h % 360) + 360) % 360 : 180));
+  const clampPct = (v: number) => clampN(v, 0, 100);
+  const asRoof: RawRoofScan = {
+    shade: raw.shade,
+    notes: raw.notes,
+    obstacles: raw.obstacles.map((o) => ({
+      photo: o.frame,
+      label: o.label,
+      centerXPct: clampPct(o.box.x + o.box.w / 2),
+      widthPct: clampN(o.box.w, 1, 100),
+      heightAboveRoofM: o.heightAboveRoofM,
+      distanceM: o.distanceM,
+      confidence: o.confidence,
+    })),
+  };
+  const obstacles = obstaclesFromRoofScan(asRoof, facings);
+  const boxes: RoofBox[] = [];
+  for (const ob of obstacles) {
+    const i = Number(ob.id.replace("photo-", "")) - 1;
+    const o = raw.obstacles[i];
+    if (!o) continue;
+    const x = clampPct(o.box.x);
+    const y = clampPct(o.box.y);
+    boxes.push({
+      frame: o.frame,
+      label: ob.label,
+      xPct: x,
+      yPct: y,
+      wPct: clampN(o.box.w, 1, 100 - x),
+      hPct: clampN(o.box.h, 1, 100 - y),
+      heightM: ob.heightM,
+      distanceM: ob.distanceM,
+      obstacleId: ob.id,
+    });
+  }
+  return { shade: raw.shade, obstacles, boxes, notes: raw.notes.map((n) => n.slice(0, 200)).slice(0, 6) };
+}
+
+const compassName = (deg: number) => ["north", "north-east", "east", "south-east", "south", "south-west", "west", "north-west"][Math.round((((deg % 360) + 360) % 360) / 45) % 8];
+
+export async function scanRoofFrames(llm: LlmClient, frames: { image: ImageInput; headingDeg?: number }[]): Promise<FrameScan> {
+  const parts: UserPart[] = [];
+  for (const [i, f] of frames.entries()) {
+    const h = f.headingDeg;
+    parts.push({ type: "text", text: `Frame ${i + 1}: camera facing ${typeof h === "number" ? `${Math.round(h)}° (${compassName(h)})` : "unknown direction"}.` }, img(f.image));
+  }
+  parts.push({ type: "text", text: "Find everything that could shade solar panels on this roof, with bounding boxes." });
+  const raw = await jsonCall(llm, FRAMES_SYSTEM, parts, RawFrames);
+  return roofScanFromFrames(raw, frames.map((f) => f.headingDeg));
+}
