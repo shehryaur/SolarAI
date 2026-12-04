@@ -35,7 +35,10 @@ export const viewport: Viewport = {
 
 export default function RootLayout({ children }: LayoutProps<"/">) {
   return (
+    // suppressHydrationWarning: browsers / extensions add attributes to <html> before React loads
+    // (e.g. Chrome's __gcrremoteframetoken). Only affects this element's own attributes.
     <html
+      suppressHydrationWarning
       lang="en"
       className={`${poppins.variable} ${jetbrains.variable} ${urdu.variable} h-full antialiased`}
     >
