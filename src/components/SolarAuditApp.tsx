@@ -17,11 +17,12 @@ import {
   Plus,
   RefreshCw,
   RotateCcw,
-  Ruler,
   ShieldAlert,
   Sun,
   Sunrise,
   Sunset,
+  UserRound,
+  Video,
   Wallet,
   X,
   Zap,
@@ -46,11 +47,14 @@ import {
 import { recommendedPanelTiltDeg } from "@/sensors/sunAlign";
 import { ByokSettingsModal } from "./ByokSettingsModal";
 import { BottomNav, type AppTab } from "./BottomNav";
-import { RoofAndWelderPanel } from "./RoofAndWelderPanel";
-import { QuoteAuditorPanel } from "./QuoteAuditorPanel";
+import { MapTab } from "./MapTab";
+import { MarketTab } from "./MarketTab";
+import { InstallerTab } from "./InstallerTab";
+import { RoofScanner, type RoofScanResult } from "./RoofScanner";
+import { RoofDiagram } from "./RoofAnnotated";
 import { AgentRun } from "./AgentRun";
 import { ReportView, SCENARIO_LABELS } from "./ReportView";
-import { LanguagePicker, Tour, WELCOME_TOUR, onboardingStore } from "./Onboarding";
+import { LanguagePicker, Splash, Tour, WELCOME_TOUR, onboardingStore } from "./Onboarding";
 import { compressImageFile, type ClientImageAttachment } from "./imageUtils";
 import { BillArt, GeneratorArt, HouseArt, OutageArt, StreetArt, Wordmark } from "./ui/Art";
 import { ArcGauge, Dots, Progress, Sheet, Tile, pkr, t } from "./ui/kit";
@@ -121,6 +125,12 @@ export function SolarAuditApp() {
   const [lang, setLangState] = useState<Language>("en");
   // First run: ask language, then the spotlight tour. "boot" = storage not read yet.
   const [onboard, setOnboard] = useState<"boot" | "lang" | "tour" | "done">("boot");
+  // Logo first on every start; the language picker / tour only after it.
+  const [splash, setSplash] = useState(true);
+  useEffect(() => {
+    const id = window.setTimeout(() => setSplash(false), 1650);
+    return () => window.clearTimeout(id);
+  }, []);
   const setLang = (l: Language | ((p: Language) => Language)) =>
     setLangState((prev) => {
       const v = typeof l === "function" ? l(prev) : l;
@@ -130,9 +140,11 @@ export function SolarAuditApp() {
   const [tab, setTab] = useState<AppTab>("home");
   const [step, setStep] = useState<Step>("welcome");
   const [byokOpen, setByokOpen] = useState(false);
+  const [profileOpen, setProfileOpen] = useState(false);
+  const [marketImprovements, setMarketImprovements] = useState(0);
   const [provider, setProvider] = useState<AiProvider>("gemini");
   const [apiKey, setApiKey] = useState("");
-  const [roofSheetOpen, setRoofSheetOpen] = useState(false);
+  const [roofScan, setRoofScan] = useState<RoofScanResult | null>(null);
 
   // Live GPS permission & tracking
   const [permState, setPermState] = useState<PermState>("checking");
@@ -158,10 +170,10 @@ export function SolarAuditApp() {
   const [roofShots, setRoofShots] = useState<Partial<Record<RoofDir, ClientImageAttachment>>>({});
   const [roofType, setRoofType] = useState<RoofType>("rcc_flat");
   const [panelTiltDeg, setPanelTiltDeg] = useState(25);
-  const [panelAzimuthDeg, setPanelAzimuthDeg] = useState(180);
-  const [structureHeightM, setStructureHeightM] = useState(0.6);
+  const [panelAzimuthDeg] = useState(180);
+  const [structureHeightM] = useState(0.6);
   const [obstacles, setObstacles] = useState<Obstacle[]>([]);
-  const [frame, setFrame] = useState<FrameMeasurement | undefined>(undefined);
+  const [frame] = useState<FrameMeasurement | undefined>(undefined);
   const [quoteText, setQuoteText] = useState("");
   const [quoteImages, setQuoteImages] = useState<ClientImageAttachment[]>([]);
 
@@ -178,6 +190,13 @@ export function SolarAuditApp() {
   const [report, setReport] = useState<AuditReport | null>(null);
   const [streamError, setStreamError] = useState<string | null>(null);
   const abortRef = useRef<AbortController | null>(null);
+
+  /** A roof video scan replaces earlier photo-estimated obstacles and feeds the next audit run. */
+  const onRoofScan = useCallback((r: RoofScanResult | null) => {
+    setRoofScan(r);
+    if (!r) return;
+    setObstacles((prev) => [...prev.filter((o) => !o.id.startsWith("photo-")), ...r.obstacles]);
+  }, []);
 
   const stepIdx = STEPS.indexOf(step);
   const go = (s: Step) => {
@@ -666,7 +685,6 @@ export function SolarAuditApp() {
   const locationGateBlocking = tab === "home" && step !== "welcome" && !(step === "run" && report) && !location;
   const isQuestion = tab === "home" && !locationGateBlocking && stepIdx >= 1 && stepIdx <= QUESTION_STEPS;
   const ur = lang === "ur";
-  const hasLiveMarket = Boolean(report?.market?.some((m) => m.live));
 
   return (
     <div className="mx-auto flex min-h-dvh w-full max-w-[480px] flex-col px-4 pt-[max(1rem,env(safe-area-inset-top))]">
@@ -694,8 +712,8 @@ export function SolarAuditApp() {
           <button type="button" onClick={() => setLang((l) => (l === "en" ? "ur" : "en"))} className="btn-sm bg-card" aria-label="Switch language" data-tour="lang">
             {ur ? "EN" : "اردو"}
           </button>
-          <button type="button" onClick={() => setByokOpen(true)} className="btn-sm relative w-10 bg-card px-0" aria-label="AI settings" data-tour="key">
-            <KeyRound className="h-4 w-4" />
+          <button type="button" onClick={() => setProfileOpen(true)} className="btn-sm relative w-10 bg-card px-0" aria-label="Profile" data-tour="profile">
+            <UserRound className="h-4 w-4" />
             {apiKey && <span className="absolute right-1.5 top-1.5 h-2 w-2 rounded-full bg-green-deep" />}
           </button>
         </div>
@@ -1066,11 +1084,11 @@ export function SolarAuditApp() {
                     </button>
                   ))}
                 </div>
-                <button type="button" onClick={() => setRoofSheetOpen(true)} className="mx-auto mt-4 flex items-center gap-1.5 text-xs font-medium text-muted underline-offset-4 hover:underline">
-                  <Ruler className="h-3.5 w-3.5" />
-                  {obstacles.length
-                    ? t(lang, `${obstacles.length} measured by hand`, `${obstacles.length} ہاتھ سے ناپی گئیں`)
-                    : t(lang, "Or measure by hand", "یا ہاتھ سے ناپیں")}
+                <button type="button" onClick={() => switchTab("roof")} className="mx-auto mt-4 flex items-center gap-1.5 text-xs font-medium text-muted underline-offset-4 hover:underline">
+                  <Video className="h-3.5 w-3.5" />
+                  {roofScan
+                    ? t(lang, `Roof video scanned · ${roofScan.obstacles.length} found`, `چھت کی ویڈیو اسکین · ${roofScan.obstacles.length}`)
+                    : t(lang, "Or record a roof video", "یا چھت کی ویڈیو بنائیں")}
                 </button>
               </StepBody>
             )}
@@ -1090,63 +1108,125 @@ export function SolarAuditApp() {
           </>
         )}
 
-        {/* ══ TAB 2: TOP-LEVEL LIVE MARKET & QUOTE AUDITOR ══ */}
-        {tab === "market" && (
-          <section className="space-y-4">
-            <h1 className="text-[24px] font-semibold leading-tight">
-              {t(lang, "Solar Market", "سولر مارکیٹ")}
-            </h1>
-            <QuoteAuditorPanel
-              quoteText={quoteText}
-              onQuoteTextChange={setQuoteText}
-              quoteImages={quoteImages}
-              onQuoteImagesChange={setQuoteImages}
-              design={report?.design}
-              agentMarket={report?.market}
-              city={city}
-              provider={provider}
-              apiKey={apiKey}
-              lang={lang}
-            />
-          </section>
-        )}
+        {/* ══ TAB 2: MARKET — kept mounted so the 3-hourly auto-check keeps running on other tabs ══ */}
+        <div className={tab === "market" ? "" : "hidden"}>
+          <MarketTab
+            lang={lang}
+            city={city}
+            report={report}
+            provider={provider}
+            apiKey={apiKey}
+            quoteText={quoteText}
+            onQuoteTextChange={setQuoteText}
+            quoteImages={quoteImages}
+            onQuoteImagesChange={setQuoteImages}
+            onImprovements={setMarketImprovements}
+          />
+        </div>
 
-        {/* ══ TAB 3: ROOF & SUN ══ */}
+        {/* ══ TAB 3: ROOF & SUN — video only, the AI estimates everything ══ */}
         {tab === "roof" && (
-          <section className="space-y-4">
-            <h1 className="text-[24px] font-semibold leading-tight">
-              {t(lang, "Roof & Sun", "چھت اور دھوپ")}
-            </h1>
-            <RoofAndWelderPanel
-              location={location}
-              city={city}
-              roofType={roofType}
-              panelTiltDeg={panelTiltDeg}
-              panelAzimuthDeg={panelAzimuthDeg}
-              structureHeightM={structureHeightM}
-              obstacles={obstacles}
-              frame={frame}
-              lang={lang}
-              onUpdateSite={(p) => {
-                if (p.location) setLocation(p.location);
-                if (p.city) setCity(p.city);
-                if (p.roofType) setRoofType(p.roofType);
-                if (p.panelTiltDeg !== undefined) setPanelTiltDeg(p.panelTiltDeg);
-                if (p.panelAzimuthDeg !== undefined) setPanelAzimuthDeg(p.panelAzimuthDeg);
-                if (p.structureHeightM !== undefined) setStructureHeightM(p.structureHeightM);
-              }}
-              onObstaclesChange={setObstacles}
-              onCaptureFrame={setFrame}
-            />
+          <section className="space-y-3">
+            <h1 className="text-[22px] font-semibold leading-tight">{t(lang, "Roof & sun", "چھت اور دھوپ")}</h1>
+            {!roofScan ? (
+              <RoofScanner lang={lang} location={location} provider={provider} apiKey={apiKey} onResult={onRoofScan} />
+            ) : (
+              <>
+                <div className="card flex items-center justify-between gap-2 p-3.5">
+                  <div className="min-w-0">
+                    <div className="text-sm font-semibold">
+                      {roofScan.shade === "clear"
+                        ? t(lang, "Sun all day", "سارا دن دھوپ")
+                        : roofScan.shade === "some"
+                          ? t(lang, "Some shade", "کچھ سایہ")
+                          : t(lang, "Heavy shade", "زیادہ سایہ")}
+                    </div>
+                    <div className="text-xs text-muted">
+                      {t(lang, `Panels face south · tilt ${roofScan.recommended.tiltDeg}°`, `پینل جنوب کی طرف · جھکاؤ ${roofScan.recommended.tiltDeg}°`)}
+                    </div>
+                  </div>
+                  <button type="button" onClick={() => setRoofScan(null)} className="btn-sm bg-soft">
+                    <RotateCcw className="h-3.5 w-3.5" /> {t(lang, "Rescan", "دوبارہ")}
+                  </button>
+                </div>
+                <div className="card p-3">
+                  <RoofDiagram result={roofScan} lang={lang} />
+                </div>
+                {roofScan.obstacles.length > 0 && (
+                  <ul className="space-y-1.5">
+                    {roofScan.obstacles.slice(0, 3).map((o) => (
+                      <li key={o.id} className="flex items-center justify-between rounded-2xl bg-card px-3.5 py-2.5 text-xs">
+                        <span className="truncate font-medium">{o.label}</span>
+                        <span className="shrink-0 text-muted">
+                          {o.heightRangeM[0]}–{o.heightRangeM[1]} m · {Math.round(o.distanceM)} m
+                        </span>
+                      </li>
+                    ))}
+                  </ul>
+                )}
+              </>
+            )}
           </section>
         )}
 
-        {/* ══ TAB 4: PROFILE / SETTINGS ══ */}
-        {tab === "account" && (
-          <section className="space-y-4">
-            <h1 className="text-[24px] font-semibold leading-tight">
-              {t(lang, "Preferences", "ترتیبات")}
-            </h1>
+        {/* ══ TAB 5: SOLAR & ELECTRICAL SHOPS MAP ══ */}
+        {tab === "map" && <MapTab lang={lang} location={location} city={city} />}
+
+        {/* ══ TAB 4: INSTALLER ══ */}
+        {tab === "installer" && (
+          <InstallerTab
+            lang={lang}
+            location={location}
+            report={report}
+            provider={provider}
+            apiKey={apiKey}
+            roofScan={roofScan}
+            onRoofScan={onRoofScan}
+            city={city}
+          />
+        )}
+      </main>
+
+      {/* Wizard Next/Back action bar positioned cleanly above the 4-icon BottomNav */}
+      {isQuestion && (
+        <div className="no-print fixed inset-x-0 bottom-[calc(4.5rem+env(safe-area-inset-bottom))] z-20 flex justify-center pointer-events-none">
+          <div className="pointer-events-auto flex w-full max-w-[480px] items-center gap-3 px-4 py-2">
+            <Dots count={QUESTION_STEPS} active={stepIdx - 1} />
+            <div className="flex-1" />
+            <button type="button" onClick={back} className="btn-round shadow-sm" aria-label="Back">
+              <ArrowLeft className="h-5 w-5" />
+            </button>
+            {step === "roof" ? (
+              <button type="button" onClick={() => runAudit()} className="btn shadow-sm">
+                <Zap className="h-4 w-4" /> {t(lang, "Run audit", "آڈٹ کریں")}
+              </button>
+            ) : (
+              <button type="button" onClick={next} className="btn px-9 shadow-sm">
+                {t(lang, "Next", "اگلا")}
+              </button>
+            )}
+          </div>
+        </div>
+      )}
+
+      {/* 4-Icon Bottom Navigation Bar */}
+      <BottomNav tab={tab} onChange={switchTab} lang={lang} hasLiveMarket={marketImprovements > 0} />
+
+      {splash && <Splash />}
+      {!splash && onboard === "lang" && (
+        <LanguagePicker
+          onPick={(l) => {
+            setLang(l);
+            setOnboard(onboardingStore.tourDone() ? "done" : "tour");
+          }}
+        />
+      )}
+      {!splash && onboard === "tour" && tab === "home" && step === "welcome" && (
+        <Tour steps={WELCOME_TOUR} lang={lang} onDone={finishTour} />
+      )}
+
+      <Sheet open={profileOpen} onClose={() => setProfileOpen(false)} title={t(lang, "Profile", "پروفائل")}>
+        <div className="space-y-3">
 
             {/* Live GPS */}
             <div className="card space-y-3">
@@ -1259,7 +1339,7 @@ export function SolarAuditApp() {
                   </span>
                   <span className="text-xs text-muted">{history.length}</span>
                 </div>
-                {historyError && tab === "account" && (
+                {historyError && profileOpen && (
                   <p className="text-xs text-red-700">{historyError}</p>
                 )}
                 <div className="space-y-2">
@@ -1293,70 +1373,8 @@ export function SolarAuditApp() {
                 </div>
               </div>
             )}
-          </section>
-        )}
-      </main>
-
-      {/* Wizard Next/Back action bar positioned cleanly above the 4-icon BottomNav */}
-      {isQuestion && (
-        <div className="no-print fixed inset-x-0 bottom-[calc(4.5rem+env(safe-area-inset-bottom))] z-20 flex justify-center pointer-events-none">
-          <div className="pointer-events-auto flex w-full max-w-[480px] items-center gap-3 px-4 py-2">
-            <Dots count={QUESTION_STEPS} active={stepIdx - 1} />
-            <div className="flex-1" />
-            <button type="button" onClick={back} className="btn-round shadow-sm" aria-label="Back">
-              <ArrowLeft className="h-5 w-5" />
-            </button>
-            {step === "roof" ? (
-              <button type="button" onClick={() => runAudit()} className="btn shadow-sm">
-                <Zap className="h-4 w-4" /> {t(lang, "Run audit", "آڈٹ کریں")}
-              </button>
-            ) : (
-              <button type="button" onClick={next} className="btn px-9 shadow-sm">
-                {t(lang, "Next", "اگلا")}
-              </button>
-            )}
           </div>
-        </div>
-      )}
-
-      {/* 4-Icon Bottom Navigation Bar */}
-      <BottomNav tab={tab} onChange={switchTab} lang={lang} hasLiveMarket={hasLiveMarket} />
-
-      <Sheet open={roofSheetOpen} onClose={() => setRoofSheetOpen(false)} title={t(lang, "Roof & shade", "چھت اور سایہ")}>
-        <RoofAndWelderPanel
-          location={location}
-          city={city}
-          roofType={roofType}
-          panelTiltDeg={panelTiltDeg}
-          panelAzimuthDeg={panelAzimuthDeg}
-          structureHeightM={structureHeightM}
-          obstacles={obstacles}
-          frame={frame}
-          lang={lang}
-          onUpdateSite={(p) => {
-            if (p.location) setLocation(p.location);
-            if (p.city) setCity(p.city);
-            if (p.roofType) setRoofType(p.roofType);
-            if (p.panelTiltDeg !== undefined) setPanelTiltDeg(p.panelTiltDeg);
-            if (p.panelAzimuthDeg !== undefined) setPanelAzimuthDeg(p.panelAzimuthDeg);
-            if (p.structureHeightM !== undefined) setStructureHeightM(p.structureHeightM);
-          }}
-          onObstaclesChange={setObstacles}
-          onCaptureFrame={setFrame}
-        />
       </Sheet>
-
-      {onboard === "lang" && (
-        <LanguagePicker
-          onPick={(l) => {
-            setLang(l);
-            setOnboard(onboardingStore.tourDone() ? "done" : "tour");
-          }}
-        />
-      )}
-      {onboard === "tour" && tab === "home" && step === "welcome" && (
-        <Tour steps={WELCOME_TOUR} lang={lang} onDone={finishTour} />
-      )}
 
       <ByokSettingsModal
         open={byokOpen}

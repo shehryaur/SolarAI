@@ -42,6 +42,8 @@ interface QuoteAuditorPanelProps {
   provider: AiProvider;
   apiKey: string;
   lang: Language;
+  /** Show only the quote / ad checker (the Market tab has its own search). */
+  quoteOnly?: boolean;
 }
 
 const SOURCE_META: Record<
@@ -84,6 +86,7 @@ export function QuoteAuditorPanel({
   provider,
   apiKey,
   lang,
+  quoteOnly = false,
 }: QuoteAuditorPanelProps) {
   const quickChips = useMemo(() => {
     const chips: Array<{ label: string; query: string; category: PriceCategory }> = [
@@ -127,7 +130,7 @@ export function QuoteAuditorPanel({
 
   // Quote / Ad checker state
   const [quoteOpen, setQuoteOpen] = useState(
-    Boolean(quoteText.trim() || quoteImages.length > 0),
+    quoteOnly || Boolean(quoteText.trim() || quoteImages.length > 0),
   );
   const [quoteSource, setQuoteSource] = useState<"installer_quote" | "fb_marketplace_paste">(
     "installer_quote",
@@ -177,7 +180,7 @@ export function QuoteAuditorPanel({
 
   // Auto-fetch live marketplace listings immediately when Market opens (unless agent already supplied them)
   useEffect(() => {
-    if ((agentMarket && agentMarket.length > 0) || didAutoFetchRef.current) return;
+    if (quoteOnly || (agentMarket && agentMarket.length > 0) || didAutoFetchRef.current) return;
     didAutoFetchRef.current = true;
     const params = new URLSearchParams({ q: quickChips[0].query, category: quickChips[0].category });
     if (city?.trim()) params.set("city", city.trim());
@@ -191,7 +194,7 @@ export function QuoteAuditorPanel({
     return () => {
       active = false;
     };
-  }, [agentMarket, city, quickChips]);
+  }, [agentMarket, city, quickChips, quoteOnly]);
 
   async function handleImageUpload(files: FileList | null) {
     if (!files) return;
@@ -240,7 +243,7 @@ export function QuoteAuditorPanel({
 
   return (
     <div className="space-y-4">
-      {/* ── Top-level Live Marketplace Card (visible immediately, zero nested menus) ── */}
+      {!quoteOnly && (
       <section className="card space-y-3.5">
         <div className="flex items-center justify-between gap-2">
           <div className="flex items-center gap-2">
@@ -441,14 +444,15 @@ export function QuoteAuditorPanel({
                 {displayedMarket.error ??
                   t(
                     lang,
-                    "No live listings matched right now — showing 2026 market range above.",
-                    "اس وقت لائیو اشتہار نہیں ملا — اوپر 2026 مارکیٹ ریٹ دیکھیں۔",
+                    "No live listings — 2026 range shown above.",
+                    "لائیو اشتہار نہیں — اوپر 2026 ریٹ۔",
                   )}
               </p>
             )}
           </div>
         )}
       </section>
+      )}
 
       {/* ── Quote / Facebook Ad Safety Checker ── */}
       <section className="card p-0">

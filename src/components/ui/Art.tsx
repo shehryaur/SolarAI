@@ -203,6 +203,8 @@ export function GeneratorArt({ className }: { className?: string }) {
 }
 
 /** Sun with orbiting ring, used on the agent run screen. */
+const r2 = (n: number) => Math.round(n * 100) / 100;
+
 export function SunBigArt({ className }: { className?: string }) {
   return (
     <svg viewBox="0 0 200 200" className={className} role="img" aria-label="Sun">
@@ -210,7 +212,8 @@ export function SunBigArt({ className }: { className?: string }) {
         {Array.from({ length: 12 }, (_, i) => {
           const a = (Math.PI / 6) * i;
           return (
-            <line key={i} x1={100 + Math.cos(a) * 52} y1={100 + Math.sin(a) * 52} x2={100 + Math.cos(a) * (i % 2 ? 70 : 80)} y2={100 + Math.sin(a) * (i % 2 ? 70 : 80)} {...S} strokeWidth={3} />
+            // Rounded so server and browser render identical numbers (no hydration mismatch).
+            <line key={i} x1={r2(100 + Math.cos(a) * 52)} y1={r2(100 + Math.sin(a) * 52)} x2={r2(100 + Math.cos(a) * (i % 2 ? 70 : 80))} y2={r2(100 + Math.sin(a) * (i % 2 ? 70 : 80))} {...S} strokeWidth={3} />
           );
         })}
       </g>

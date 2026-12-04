@@ -1,8 +1,10 @@
 "use client";
 
-import { useState } from "react";
+import { useMemo, useState } from "react";
 import { Check, ChevronDown, Minus, Plus, RotateCcw } from "lucide-react";
-import type { AgentEvent, AgentQuestion, AnswerValue, Language } from "@/contracts";
+import { Bill, type AgentEvent, type AgentQuestion, type AnswerValue, type Language } from "@/contracts";
+import { summarizeBill } from "@/engine/billsummary";
+import { BillPanel } from "./ReportView";
 import { SunBigArt } from "./ui/Art";
 import { Progress, Tile, t } from "./ui/kit";
 import { AgentTracePanel } from "./AgentTracePanel";
@@ -46,6 +48,17 @@ export function AgentRun({
   onRetry: () => void;
 }) {
   const { current } = stageProgress(events);
+  // As soon as the bill photo is read, summarise it (same engine the report uses).
+  const billSummary = useMemo(() => {
+    for (let i = events.length - 1; i >= 0; i--) {
+      const e = events[i];
+      if (e.type === "tool_result" && e.tool === "read_bill_photo" && e.ok) {
+        const parsed = Bill.safeParse((e.output as { bill?: unknown } | undefined)?.bill);
+        if (parsed.success) return summarizeBill(parsed.data, { hasSolar: false, monthIndex: new Date().getMonth() });
+      }
+    }
+    return null;
+  }, [events]);
   const [showTrace, setShowTrace] = useState(false);
   const asking = questions.length > 0 && !running;
 
@@ -55,6 +68,20 @@ export function AgentRun({
         <QuestionCards questions={questions} lang={lang} onSubmit={onAnswer} />
       ) : (
         <>
+          {billSummary && !error ? (
+            // Bill read: show it right away while the rest of the audit runs.
+            <div className="rise space-y-3">
+              <div className="flex items-center gap-3">
+                <SunBigArt className="h-12 w-12 shrink-0" />
+                <div className="min-w-0 flex-1">
+                  <h1 className="text-[18px] font-semibold leading-tight">{t(lang, "Your bill", "آپ کا بل")}</h1>
+                  <Progress value={current / STAGES.length} label={t(lang, "Audit running", "آڈٹ جاری")} />
+                </div>
+              </div>
+              <BillPanel s={billSummary} lang={lang} />
+            </div>
+          ) : (
+          <>
           <div className="rise flex flex-col items-center pt-2 text-center">
             <SunBigArt className="h-40 w-40" />
             <h1 className="mt-4 text-[28px] font-semibold leading-tight">
@@ -92,6 +119,8 @@ export function AgentRun({
                 })}
               </ul>
             </div>
+          )}
+          </>
           )}
         </>
       )}

@@ -1,9 +1,9 @@
 "use client";
 
-import { Home, Store, Sun, User } from "lucide-react";
+import { Home, MapPin, Store, Sun, Wrench } from "lucide-react";
 import type { Language } from "@/contracts";
 
-export type AppTab = "home" | "market" | "roof" | "account";
+export type AppTab = "home" | "market" | "roof" | "installer" | "map";
 
 interface BottomNavProps {
   tab: AppTab;
@@ -22,7 +22,8 @@ export function BottomNav({ tab, onChange, lang, hasLiveMarket }: BottomNavProps
     { id: "home", label: lang === "ur" ? "ہوم" : "Home", icon: Home },
     { id: "market", label: lang === "ur" ? "مارکیٹ" : "Market", icon: Store, dot: hasLiveMarket },
     { id: "roof", label: lang === "ur" ? "چھت" : "Roof", icon: Sun },
-    { id: "account", label: lang === "ur" ? "اکاؤنٹ" : "Settings", icon: User },
+    { id: "installer", label: lang === "ur" ? "مستری" : "Installer", icon: Wrench },
+    { id: "map", label: lang === "ur" ? "دکانیں" : "Shops", icon: MapPin },
   ];
 
   return (
@@ -30,7 +31,7 @@ export function BottomNav({ tab, onChange, lang, hasLiveMarket }: BottomNavProps
       aria-label={lang === "ur" ? "مین نیویگیشن" : "Main navigation"}
       className="no-print fixed inset-x-0 bottom-0 z-30 flex justify-center pointer-events-none"
     >
-      <div className="pointer-events-auto grid w-full max-w-[480px] grid-cols-4 items-center rounded-t-[28px] border-t border-line/70 bg-card px-4 pb-[max(0.75rem,env(safe-area-inset-bottom))] pt-2.5 shadow-[0_-10px_30px_-16px_rgba(22,24,27,0.14)]">
+      <div className="pointer-events-auto grid w-full max-w-[480px] grid-cols-5 items-center rounded-t-[28px] border-t border-line/70 bg-card px-4 pb-[max(0.75rem,env(safe-area-inset-bottom))] pt-2.5 shadow-[0_-10px_30px_-16px_rgba(22,24,27,0.14)]">
         {items.map((item) => {
           const Icon = item.icon;
           const active = tab === item.id;

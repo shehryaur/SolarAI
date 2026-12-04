@@ -3,22 +3,17 @@
 import { useState } from "react";
 import {
   AlertTriangle,
-  ArrowUpRight,
-  ChevronDown,
-  ExternalLink,
   Home,
   Info,
   OctagonAlert,
   Share2,
   ShieldCheck,
-  Store,
   Sun,
   Wallet,
 } from "lucide-react";
-import type { ApplianceCategory, AuditReport, Language, MarketListing, ScenarioKind } from "@/contracts";
+import type { ApplianceCategory, AuditReport, Language, ScenarioKind } from "@/contracts";
 import appliancesJson from "@data/appliances.json";
 import { JobSheetPrint } from "./JobSheetPrint";
-import { isAllowedListingUrl } from "./QuoteAuditorPanel";
 import { ArcGauge, pkr, t, useCountUp } from "./ui/kit";
 
 export const SCENARIO_LABELS: Record<ScenarioKind, { en: string; ur: string }> = {
@@ -41,20 +36,10 @@ const dirName = (az: number, lang: Language) => (lang === "ur" ? COMPASS_UR : CO
 
 const label = (k: ScenarioKind, lang: Language) => (lang === "ur" ? SCENARIO_LABELS[k].ur : SCENARIO_LABELS[k].en);
 
-const SHORT_SOURCE: Record<MarketListing["source"], { label: string; cls: string }> = {
-  fb_marketplace: { label: "FB", cls: "bg-blue-50 text-blue-700" },
-  fb_marketplace_paste: { label: "FB", cls: "bg-blue-50 text-blue-700" },
-  olx: { label: "OLX", cls: "bg-emerald-50 text-emerald-700" },
-  daraz: { label: "Daraz", cls: "bg-orange-50 text-orange-700" },
-  store: { label: "Store", cls: "bg-soft text-muted" },
-  manual: { label: "Manual", cls: "bg-soft text-muted" },
-};
-
 export function ReportView({
   report,
   lang,
   onShare,
-  onOpenMarket,
 }: {
   report: AuditReport;
   lang: Language;
@@ -70,267 +55,175 @@ export function ReportView({
     .filter((s): s is NonNullable<typeof s> => !!s && s.kind !== "status_quo");
   const summary = lang === "ur" && report.summary.ur ? report.summary.ur : report.summary.en;
   const budgetFit = report.recommendation.budget;
+  const msg = (m: { en: string; ur?: string }) => (lang === "ur" && m.ur ? m.ur : m.en);
+
+  // One panel at a time instead of a long scroll.
+  const panels = [
+    alerts.some((a) => a.severity === "block") && { id: "alerts", label: t(lang, "Alerts", "انتباہ"), badge: alerts.length },
+    report.billSummary && { id: "bill", label: t(lang, "Bill", "بل") },
+    { id: "options", label: t(lang, "Options", "آپشنز") },
+    (report.load.appliances.length > 0 || report.shading || report.roofScan) && { id: "home", label: t(lang, "Home", "گھر") },
+    report.swaps.length > 0 && { id: "wins", label: t(lang, "Quick wins", "فوری بچت"), badge: report.swaps.length },
+    report.quoteAudit && { id: "quote", label: t(lang, "Quote", "کوٹیشن") },
+    report.jobSheet && { id: "job", label: t(lang, "Job sheet", "جاب شیٹ") },
+    !alerts.some((a) => a.severity === "block") && alerts.length > 0 && { id: "alerts", label: t(lang, "Alerts", "انتباہ"), badge: alerts.length },
+  ].filter(Boolean) as { id: string; label: string; badge?: number }[];
+  const [panel, setPanel] = useState(panels[0]?.id ?? "options");
 
   return (
-    <div className="space-y-4">
-      {/* Hero result */}
-      <section className="no-print rise">
-        <div className="flex flex-wrap items-center gap-2">
-          <div className="inline-flex items-center gap-2 rounded-full bg-green px-3.5 py-1.5 text-xs font-semibold text-ink">
-            <span className="flex h-4 w-4 items-center justify-center rounded-full bg-card">
-              <ShieldCheck className="h-3 w-3 text-green-deep" />
-            </span>
+    <div className="space-y-3">
+      {/* Headline */}
+      <section className="no-print rise flex items-start justify-between gap-3">
+        <div className="min-w-0">
+          <div className="flex items-center gap-1.5 text-[11px] font-semibold text-green-deep">
+            <ShieldCheck className="h-3.5 w-3.5" />
             {t(lang, "Best for your home", "آپ کے گھر کے لیے بہترین")}
+            {budgetFit && (
+              <span className={`ml-1 inline-flex items-center gap-1 rounded-full px-2 py-0.5 ${budgetFit.fits ? "bg-green-soft" : "bg-amber-50 text-amber-900"}`}>
+                <Wallet className="h-3 w-3" /> {pkr(budgetFit.budgetPkr)}
+              </span>
+            )}
           </div>
-          {budgetFit && (
-            <span
-              className={`inline-flex items-center gap-1.5 rounded-full px-3 py-1.5 text-xs font-medium ${
-                budgetFit.fits ? "bg-green-soft text-green-deep" : "bg-amber-50 text-amber-900"
-              }`}
-            >
-              <Wallet className="h-3 w-3" />
-              {pkr(budgetFit.budgetPkr)}
-            </span>
-          )}
-        </div>
-        <h1 className="mt-3 text-[28px] font-semibold leading-tight">{label(report.recommendation.best, lang)}</h1>
-        {best?.design && (
-          <p className="mt-0.5 text-sm text-muted">
-            {best.design.pvKw} kW{best.design.batteryKwhNominal > 0 ? ` · ${best.design.batteryKwhNominal} kWh` : ""}
+          <h1 className="mt-1 truncate text-[24px] font-semibold leading-tight">{label(report.recommendation.best, lang)}</h1>
+          <p className={`truncate text-xs text-muted ${lang === "ur" ? "font-urdu text-right" : ""}`}>
+            {best?.design ? `${best.design.pvKw} kW${best.design.batteryKwhNominal > 0 ? ` · ${best.design.batteryKwhNominal} kWh` : ""} · ` : ""}
+            {summary}
           </p>
+        </div>
+        {onShare && (
+          <button type="button" onClick={onShare} className="btn-round h-10 w-10 shrink-0" aria-label={t(lang, "Share", "شیئر")}>
+            <Share2 className="h-4 w-4" />
+          </button>
         )}
-        <p className={`mt-1.5 text-[13px] text-ink/80 ${lang === "ur" ? "font-urdu text-right" : ""}`}>{summary}</p>
       </section>
 
       {best && (
-        <section className="card no-print rise-2 pt-5">
-          <ArcGauge value={billCut} minLabel="0%" maxLabel="100%">
-            <span className="text-xs text-muted">{t(lang, "You save / year", "سالانہ بچت")}</span>
-            <span className="text-[34px] font-semibold leading-none tracking-tight">{pkr(savings)}</span>
-            <span className="mt-2 rounded-full bg-green-soft px-3 py-1 text-xs font-medium text-green-deep">
-              {t(lang, `${Math.round(billCut * 100)}% off grid bill`, `بل میں ${Math.round(billCut * 100)}% کمی`)}
-            </span>
-          </ArcGauge>
-          <div className="-mt-2 grid grid-cols-3 gap-2 text-center">
+        <section className="card no-print rise-2 px-4 pb-4 pt-3">
+          <div className="mx-auto max-w-[210px]">
+            <ArcGauge value={billCut} minLabel="0%" maxLabel="100%">
+              <span className="text-[11px] text-muted">{t(lang, "Saves / year", "سالانہ بچت")}</span>
+              <span className="text-[26px] font-semibold leading-none tracking-tight">{pkr(savings)}</span>
+              <span className="mt-1.5 rounded-full bg-green-soft px-2.5 py-0.5 text-[11px] font-medium text-green-deep">
+                {t(lang, `${Math.round(billCut * 100)}% off bill`, `بل میں ${Math.round(billCut * 100)}% کمی`)}
+              </span>
+            </ArcGauge>
+          </div>
+          <div className="-mt-3 grid grid-cols-3 gap-2 text-center">
             <Stat k={t(lang, "Pays back", "واپسی")} v={best.paybackYears !== null ? `${best.paybackYears.toFixed(1)} ${t(lang, "yrs", "سال")}` : "—"} />
             <Stat k={t(lang, "Costs", "لاگت")} v={pkr(best.capexPkr)} />
             <Stat k={t(lang, "10-yr gain", "10 سالہ فائدہ")} v={pkr(best.tenYearNetPkr)} />
           </div>
-
-          {(budgetFit || report.recommendation.doSwapsFirst) && (
-            <div className="mt-3 space-y-1.5">
-              {budgetFit && (
-                <p className={`flex items-center gap-2 rounded-2xl px-3 py-2 text-xs font-medium ${budgetFit.fits ? "bg-green-soft text-green-deep" : "bg-amber-50 text-amber-900"}`}>
-                  <Wallet className="h-3.5 w-3.5 shrink-0" />
-                  <span className={lang === "ur" && budgetFit.note.ur ? "font-urdu text-right" : ""}>
-                    {lang === "ur" && budgetFit.note.ur ? budgetFit.note.ur : budgetFit.note.en}
-                  </span>
-                </p>
-              )}
-              {report.recommendation.doSwapsFirst && (
-                <p className="flex items-center gap-2 rounded-2xl bg-green-soft px-3 py-2 text-xs font-medium text-green-deep">
-                  <Info className="h-3.5 w-3.5 shrink-0" /> {t(lang, "Swap old appliances first — smaller system needed.", "پہلے پرانے آلات بدلیں — کم سولر لگے گا۔")}
-                </p>
-              )}
-            </div>
-          )}
-        </section>
-      )}
-
-      {/* Compact rule alerts */}
-      {alerts.length > 0 && (
-        <section className="no-print space-y-1.5">
-          {alerts.map((r, i) => (
-            <div key={i} className={`flex items-center gap-2.5 rounded-2xl px-3.5 py-2.5 text-xs font-medium ${r.severity === "block" ? "bg-red-50 text-red-900" : "bg-amber-50 text-amber-900"}`}>
-              {r.severity === "block" ? <OctagonAlert className="h-3.5 w-3.5 shrink-0" /> : <AlertTriangle className="h-3.5 w-3.5 shrink-0" />}
-              <span className={lang === "ur" && r.message.ur ? "font-urdu text-right" : ""}>{lang === "ur" && r.message.ur ? r.message.ur : r.message.en}</span>
-            </div>
-          ))}
-        </section>
-      )}
-
-      {/* Live Marketplace Checks (FB · Daraz · OLX) surfaced directly */}
-      <LiveMarketPreview report={report} lang={lang} onOpenMarket={onOpenMarket} />
-
-      <HomeAndRoof report={report} lang={lang} />
-
-      {/* Options carousel */}
-      <section className="no-print">
-        <h2 className="mb-3 px-1 text-[17px] font-semibold">{t(lang, "All options", "تمام آپشنز")}</h2>
-        <div className="no-scrollbar -mx-4 flex snap-x snap-mandatory gap-3 overflow-x-auto px-4 pb-1">
-          {ranked.map((s) => {
-            const isBest = s.kind === report.recommendation.best;
-            return (
-              <article key={s.kind} className={`w-[210px] shrink-0 snap-start rounded-[24px] p-4 ${isBest ? "bg-green" : "bg-card"} ${s.feasible ? "" : "opacity-60"}`}>
-                <h3 className="text-sm font-semibold leading-snug">{label(s.kind, lang)}</h3>
-                <p className={`mt-0.5 text-xs ${isBest ? "text-ink/70" : "text-muted"}`}>
-                  {s.design ? `${s.design.pvKw} kW${s.design.batteryKwhNominal > 0 ? ` · ${s.design.batteryKwhNominal} kWh` : ""}` : "—"}
-                </p>
-                <dl className="mt-4 space-y-2 text-xs">
-                  <Pair k={t(lang, "Saves / yr", "سالانہ بچت")} v={pkr(s.annualNetSavingsPkr)} />
-                  <Pair k={t(lang, "Payback", "واپسی")} v={s.paybackYears !== null ? `${s.paybackYears.toFixed(1)} ${t(lang, "yrs", "سال")}` : t(lang, "Never", "کبھی نہیں")} />
-                  <Pair k={t(lang, "Backup", "بیک اپ")} v={`${s.energy.outageHoursCoveredPerDay} h`} />
-                </dl>
-              </article>
-            );
-          })}
-        </div>
-      </section>
-
-      {/* Swaps */}
-      {report.swaps.length > 0 && (
-        <Collapsible title={t(lang, "Quick wins", "فوری بچت")} badge={`${report.swaps.length}`}>
-          <ul className="space-y-2">
-            {report.swaps.map((sw, i) => (
-              <li key={i} className="flex items-center justify-between gap-3 rounded-2xl bg-soft px-4 py-3 text-sm">
-                <span>
-                  {sw.quantity}× {sw.fromCategory.replace(/_/g, " ")} → {sw.toCategory.replace(/_/g, " ")}
-                </span>
-                <span className="shrink-0 text-right text-xs">
-                  <b className="block text-green-deep">{pkr(sw.pkrSavedPerYear)}/yr</b>
-                  <span className="text-muted">{sw.paybackMonths.toFixed(0)} mo</span>
-                </span>
-              </li>
-            ))}
-          </ul>
-        </Collapsible>
-      )}
-
-      {/* Bill check */}
-      {report.billCheck && report.billCheck.status !== "ok" && (
-        <Collapsible title={t(lang, "Bill check", "بل کی جانچ")} badge="!">
-          <ul className="list-disc space-y-1 pl-5 text-sm text-muted">
-            {report.billCheck.issues.map((s, i) => (
-              <li key={i}>{s}</li>
-            ))}
-          </ul>
-        </Collapsible>
-      )}
-
-      {/* Quote verdict */}
-      {report.quoteAudit && (
-        <Collapsible title={t(lang, "Your quote", "آپ کی کوٹیشن")} badge={`${report.quoteAudit.safetyScore}/100`}>
-          <ul className="space-y-2">
-            {report.quoteAudit.findings.map((f, i) => (
-              <li key={i} className={`rounded-2xl px-4 py-3 text-sm ${f.severity === "critical" ? "bg-red-50 text-red-900" : f.severity === "warning" ? "bg-amber-50 text-amber-900" : "bg-soft"}`}>
-                {lang === "ur" && f.message.ur ? f.message.ur : f.message.en}
-              </li>
-            ))}
-          </ul>
-        </Collapsible>
-      )}
-
-      {/* Job sheet */}
-      {report.jobSheet && (
-        <Collapsible title={t(lang, "Installer job sheet", "انسٹالر جاب شیٹ")} printOpen>
-          <JobSheetPrint jobSheet={report.jobSheet} city={report.site.city} lang={lang} />
-        </Collapsible>
-      )}
-
-      <div className="no-print flex flex-wrap items-center justify-center gap-2 pt-1 text-[11px] text-muted">
-        <span className="chip bg-card text-muted">
-          <ShieldCheck className="h-3 w-3" /> {report.verifier.passed ? t(lang, "Numbers verified", "اعداد کی تصدیق") : t(lang, "Check numbers", "اعداد چیک کریں")}
-        </span>
-        <span className="chip bg-card text-muted">NEPRA 2026</span>
-        {onShare && (
-          <button type="button" onClick={onShare} className="chip bg-card text-ink">
-            <Share2 className="h-3 w-3" /> {t(lang, "Share", "شیئر")}
-          </button>
-        )}
-      </div>
-    </div>
-  );
-}
-
-/** Live FB Marketplace / OLX / Daraz equipment price cards directly on the report. */
-function LiveMarketPreview({
-  report,
-  lang,
-  onOpenMarket,
-}: {
-  report: AuditReport;
-  lang: Language;
-  onOpenMarket?: () => void;
-}) {
-  const marketChecks = report.market ?? [];
-  const allListings = marketChecks.flatMap((m) => m.listings).slice(0, 4);
-
-  if (marketChecks.length === 0 && !onOpenMarket) return null;
-
-  return (
-    <section className="card no-print space-y-3">
-      <div className="flex items-center justify-between gap-2">
-        <div className="flex items-center gap-2">
-          <Store className="h-4 w-4 text-green-deep" />
-          <h2 className="text-[15px] font-semibold">{t(lang, "Live market prices", "لائیو مارکیٹ قیمتیں")}</h2>
-        </div>
-        {onOpenMarket && (
-          <button
-            type="button"
-            onClick={onOpenMarket}
-            className="inline-flex items-center gap-1 rounded-full bg-green-soft px-3 py-1 text-xs font-semibold text-green-deep transition hover:brightness-95"
-          >
-            {t(lang, "Browse Market", "مارکیٹ دیکھیں")}
-            <ArrowUpRight className="h-3.5 w-3.5" />
-          </button>
-        )}
-      </div>
-
-      {allListings.length > 0 ? (
-        <ul className="space-y-2">
-          {allListings.map((item, idx) => {
-            const badge = SHORT_SOURCE[item.source];
-            return (
-              <li
-                key={`${item.source}-${idx}`}
-                className="flex items-center justify-between gap-2 rounded-2xl bg-soft px-3.5 py-2.5 text-xs"
-              >
-                <div className="min-w-0 flex-1">
-                  <div className="flex items-center gap-1.5">
-                    <span className={`shrink-0 rounded-full px-2 py-0.5 text-[10px] font-semibold ${badge.cls}`}>
-                      {badge.label}
-                    </span>
-                    <span className="truncate font-semibold text-ink">{item.title}</span>
-                  </div>
-                  <div className="mt-0.5 tabular-nums text-[11px] text-muted">
-                    {item.pricePkr ? `Rs ${item.pricePkr.toLocaleString()}` : t(lang, "Price unlisted", "قیمت درج نہیں")}
-                    {item.location ? ` · ${item.location}` : ""}
-                  </div>
-                </div>
-                {isAllowedListingUrl(item.url) && (
-                  <a
-                    href={item.url}
-                    target="_blank"
-                    rel="noopener noreferrer"
-                    className="shrink-0 rounded-full bg-card p-1.5 text-green-deep hover:bg-green-soft"
-                    aria-label={t(lang, "Open listing", "اشتہار کھولیں")}
-                  >
-                    <ExternalLink className="h-3.5 w-3.5" />
-                  </a>
-                )}
-              </li>
-            );
-          })}
-        </ul>
-      ) : marketChecks.length > 0 ? (
-        <div className="space-y-1.5">
-          {marketChecks.map((m) => (
-            <div key={m.query} className="flex items-center justify-between gap-2 rounded-2xl bg-soft px-3.5 py-2.5 text-xs">
-              <span className="truncate font-medium text-ink">{m.query}</span>
-              <span className="shrink-0 tabular-nums font-semibold text-green-deep">
-                {m.snapshot
-                  ? `${pkr(m.snapshot.lowPkr)}–${pkr(m.snapshot.highPkr)}`
-                  : t(lang, "Check Market", "مارکیٹ دیکھیں")}
+          {(budgetFit && !budgetFit.fits) || report.recommendation.doSwapsFirst ? (
+            <p className={`mt-2 flex items-center gap-2 rounded-2xl px-3 py-1.5 text-[11px] font-medium ${budgetFit && !budgetFit.fits ? "bg-amber-50 text-amber-900" : "bg-green-soft text-green-deep"}`}>
+              {budgetFit && !budgetFit.fits ? <Wallet className="h-3.5 w-3.5 shrink-0" /> : <Info className="h-3.5 w-3.5 shrink-0" />}
+              <span className="truncate">
+                {budgetFit && !budgetFit.fits ? msg(budgetFit.note) : t(lang, "Swap old appliances first.", "پہلے پرانے آلات بدلیں۔")}
               </span>
-            </div>
-          ))}
-        </div>
-      ) : (
-        <p className="text-xs text-muted">
-          {t(lang, "Tap Browse Market for live Facebook, Daraz & OLX prices.", "لائیو فیس بک، دراز اور او ایل ایکس ریٹ کے لیے مارکیٹ کھولیں۔")}
-        </p>
+            </p>
+          ) : null}
+        </section>
       )}
-    </section>
+
+      {/* Panel switcher */}
+      <nav className="no-print no-scrollbar -mx-4 flex gap-1.5 overflow-x-auto px-4" aria-label={t(lang, "Details", "تفصیل")}>
+        {panels.map((p) => (
+          <button
+            key={p.id}
+            type="button"
+            onClick={() => setPanel(p.id)}
+            aria-pressed={panel === p.id}
+            className={`flex shrink-0 items-center gap-1 rounded-full px-3.5 py-2 text-xs font-semibold transition ${panel === p.id ? "bg-ink text-white" : "bg-card text-muted"}`}
+          >
+            {p.label}
+            {p.badge ? <span className={`rounded-full px-1.5 text-[10px] ${panel === p.id ? "bg-white/20" : "bg-soft"}`}>{p.badge}</span> : null}
+          </button>
+        ))}
+      </nav>
+
+      <div className="no-print">
+        {panel === "options" && (
+          <div className="no-scrollbar -mx-4 flex snap-x snap-mandatory gap-2.5 overflow-x-auto px-4 pb-1">
+            {ranked.map((s) => {
+              const isBest = s.kind === report.recommendation.best;
+              return (
+                <article key={s.kind} className={`w-[180px] shrink-0 snap-start rounded-[22px] p-3.5 ${isBest ? "bg-green" : "bg-card"} ${s.feasible ? "" : "opacity-60"}`}>
+                  <h3 className="truncate text-[13px] font-semibold">{label(s.kind, lang)}</h3>
+                  <p className={`text-[11px] ${isBest ? "text-ink/70" : "text-muted"}`}>
+                    {s.design ? `${s.design.pvKw} kW${s.design.batteryKwhNominal > 0 ? ` · ${s.design.batteryKwhNominal} kWh` : ""}` : "—"}
+                  </p>
+                  <dl className="mt-2.5 space-y-1 text-[11px]">
+                    <Pair k={t(lang, "Saves / yr", "سالانہ بچت")} v={pkr(s.annualNetSavingsPkr)} />
+                    <Pair k={t(lang, "Payback", "واپسی")} v={s.paybackYears !== null ? `${s.paybackYears.toFixed(1)} ${t(lang, "yrs", "سال")}` : t(lang, "Never", "کبھی نہیں")} />
+                    <Pair k={t(lang, "Backup", "بیک اپ")} v={`${s.energy.outageHoursCoveredPerDay} h`} />
+                  </dl>
+                </article>
+              );
+            })}
+          </div>
+        )}
+
+        {panel === "bill" && report.billSummary && <BillPanel s={report.billSummary} lang={lang} />}
+
+        {panel === "home" && <HomeAndRoof report={report} lang={lang} />}
+
+        {panel === "wins" && (
+          <ul className="space-y-1.5">
+            {report.swaps.slice(0, 4).map((sw, i) => (
+              <li key={i} className="flex items-center justify-between gap-3 rounded-2xl bg-card px-3.5 py-2.5 text-xs">
+                <span className="truncate">
+                  {sw.quantity}× {applianceName(sw.fromCategory, lang)} → {applianceName(sw.toCategory, lang)}
+                </span>
+                <span className="shrink-0 text-right">
+                  <b className="block text-green-deep">{pkr(sw.pkrSavedPerYear)}/{t(lang, "yr", "سال")}</b>
+                  <span className="text-muted">{sw.paybackMonths.toFixed(0)} {t(lang, "mo", "ماہ")}</span>
+                </span>
+              </li>
+            ))}
+          </ul>
+        )}
+
+        {panel === "quote" && report.quoteAudit && (
+          <div className="card space-y-1.5 p-3">
+            <div className="flex items-center justify-between px-1 text-xs font-semibold">
+              {t(lang, "Safety score", "حفاظتی اسکور")}
+              <span className="chip">{report.quoteAudit.safetyScore}/100</span>
+            </div>
+            {report.quoteAudit.findings.slice(0, 4).map((f, i) => (
+              <p key={i} className={`rounded-xl px-3 py-2 text-xs ${f.severity === "critical" ? "bg-red-50 text-red-900" : f.severity === "warning" ? "bg-amber-50 text-amber-900" : "bg-soft"}`}>
+                {msg(f.message)}
+              </p>
+            ))}
+          </div>
+        )}
+
+        {panel === "alerts" && (
+          <div className="space-y-1.5">
+            {alerts.map((r, i) => (
+              <div key={i} className={`flex items-center gap-2.5 rounded-2xl px-3.5 py-2.5 text-xs font-medium ${r.severity === "block" ? "bg-red-50 text-red-900" : "bg-amber-50 text-amber-900"}`}>
+                {r.severity === "block" ? <OctagonAlert className="h-3.5 w-3.5 shrink-0" /> : <AlertTriangle className="h-3.5 w-3.5 shrink-0" />}
+                <span className={lang === "ur" && r.message.ur ? "font-urdu text-right" : ""}>{msg(r.message)}</span>
+              </div>
+            ))}
+            {report.billCheck && report.billCheck.status !== "ok" && (
+              <div className="rounded-2xl bg-amber-50 px-3.5 py-2.5 text-xs text-amber-900">{report.billCheck.issues.slice(0, 2).join(" · ")}</div>
+            )}
+          </div>
+        )}
+
+        {panel === "job" && report.jobSheet && (
+          <div className="card max-h-[44dvh] overflow-y-auto p-3">
+            <JobSheetPrint jobSheet={report.jobSheet} city={report.site.city} lang={lang} />
+          </div>
+        )}
+      </div>
+
+      {/* Printing still includes the job sheet */}
+      {report.jobSheet && (
+        <div className="hidden print:block">
+          <JobSheetPrint jobSheet={report.jobSheet} city={report.site.city} lang={lang} />
+        </div>
+      )}
+    </div>
   );
 }
 
@@ -411,18 +304,67 @@ function Pair({ k, v }: { k: string; v: string }) {
   );
 }
 
-function Collapsible({ title, badge, children, printOpen }: { title: string; badge?: string; children: React.ReactNode; printOpen?: boolean }) {
-  const [open, setOpen] = useState(false);
+const MONTH_EN = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+const MONTH_UR = ["جنوری", "فروری", "مارچ", "اپریل", "مئی", "جون", "جولائی", "اگست", "ستمبر", "اکتوبر", "نومبر", "دسمبر"];
+const monthName = (ym: string, lang: Language) => (lang === "ur" ? MONTH_UR : MONTH_EN)[Number(ym.slice(5, 7)) - 1] ?? ym;
+
+/** What the bill says: units, heaviest month, peak/off-peak, when to use / avoid, top tips. */
+export function BillPanel({ s, lang }: { s: NonNullable<AuditReport["billSummary"]>; lang: Language }) {
+  const max = Math.max(1, ...s.months.map((m) => m.units));
+  const msg = (m: { en: string; ur?: string }) => (lang === "ur" && m.ur ? m.ur : m.en);
   return (
-    <section className={`card p-0 ${printOpen ? "" : "no-print"}`}>
-      <button type="button" onClick={() => setOpen((o) => !o)} aria-expanded={open} className="no-print flex w-full items-center justify-between gap-3 px-5 py-4 text-left">
-        <span className="text-[15px] font-semibold">{title}</span>
-        <span className="flex items-center gap-2">
-          {badge && <span className="chip">{badge}</span>}
-          <ChevronDown className={`h-4 w-4 transition ${open ? "rotate-180" : ""}`} />
-        </span>
-      </button>
-      <div className={`${open ? "block" : "hidden"} px-5 pb-5 ${printOpen ? "print:block" : ""}`}>{children}</div>
-    </section>
+    <div className="card space-y-2.5 p-3">
+      <div className="grid grid-cols-3 gap-2 text-center">
+        <Stat k={t(lang, "This month", "اس ماہ")} v={`${s.units} ${t(lang, "units", "یونٹ")}`} />
+        <Stat k={t(lang, "Average", "اوسط")} v={`${s.avgUnits}`} />
+        <Stat k={t(lang, "Heaviest", "سب سے زیادہ")} v={`${monthName(s.highest.month, lang)} · ${s.highest.units}`} />
+      </div>
+
+      {s.months.length > 1 && (
+        <div aria-label={t(lang, "Units by month", "ماہانہ یونٹ")}>
+          <div className="flex h-12 items-end gap-1">
+            {s.months.map((m) => (
+              <div
+                key={m.month}
+                title={`${monthName(m.month, lang)}: ${m.units}`}
+                className={`flex-1 rounded-t-md ${m.month === s.highest.month ? "bg-green-deep" : m.month === s.month ? "bg-green" : "bg-line"}`}
+                style={{ height: `${Math.max(6, (m.units / max) * 100)}%` }}
+              />
+            ))}
+          </div>
+          <div className="mt-0.5 flex gap-1 text-center text-[9px] text-muted">
+            {s.months.map((m) => (
+              <span key={m.month} className="flex-1">
+                {monthName(m.month, "en").slice(0, 1)}
+              </span>
+            ))}
+          </div>
+        </div>
+      )}
+
+      {s.tou && (
+        <p className="text-[11px] text-muted">
+          {t(lang, `Peak ${s.tou.peakUnits} · Off-peak ${s.tou.offPeakUnits} units`, `پیک ${s.tou.peakUnits} · آف پیک ${s.tou.offPeakUnits} یونٹ`)}
+        </p>
+      )}
+
+      <div className="grid grid-cols-2 gap-2 text-[11px] font-semibold">
+        <div className="rounded-xl bg-green-soft px-2.5 py-1.5 text-green-deep">
+          <div className="text-[10px] font-medium opacity-80">{t(lang, "Best time", "بہترین وقت")}</div>
+          {msg(s.best)}
+        </div>
+        <div className="rounded-xl bg-red-50 px-2.5 py-1.5 text-red-800">
+          <div className="text-[10px] font-medium opacity-80">{t(lang, "Avoid", "پرہیز")}</div>
+          {msg(s.avoid)}
+        </div>
+      </div>
+
+      {s.tips.slice(0, 2).map((tip, i) => (
+        <p key={i} className={`flex gap-1.5 text-[11px] leading-snug text-ink/80 ${lang === "ur" ? "font-urdu text-right" : ""}`}>
+          <Info className="mt-0.5 h-3 w-3 shrink-0 text-green-deep" />
+          {msg(tip)}
+        </p>
+      ))}
+    </div>
   );
 }

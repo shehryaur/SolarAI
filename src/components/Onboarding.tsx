@@ -36,29 +36,39 @@ export const onboardingStore = {
   markTourDone: () => write(TOUR_KEY, "1"),
 };
 
-/* ── Language picker (very first screen) ─────────── */
+/* ── Splash: logo on every start ─────────── */
+
+/** Shown for a moment on every app start, before the language picker (first run) or the app. */
+export function Splash() {
+  return (
+    <div className="splash fixed inset-0 z-[70] flex flex-col items-center justify-center gap-3 bg-bg" aria-label="Solar AI" role="img">
+      <SunBigArt className="rise h-28 w-28" />
+      <Wordmark className="rise-2 !text-[40px]" />
+    </div>
+  );
+}
+
+/* ── Language picker (first run, after the splash) ─────────── */
 
 export function LanguagePicker({ onPick }: { onPick: (l: Language) => void }) {
   return (
-    <div className="fixed inset-0 z-[60] overflow-y-auto bg-bg" role="dialog" aria-modal="true" aria-label="Choose language">
-      <div className="mx-auto flex min-h-dvh w-full max-w-[480px] flex-col px-4 pb-[max(1.5rem,env(safe-area-inset-bottom))] pt-[max(1rem,env(safe-area-inset-top))]">
-        <div className="py-3">
-          <Wordmark />
+    <div className="fixed inset-0 z-[60] bg-bg" role="dialog" aria-modal="true" aria-label="Choose language">
+      <div className="mx-auto flex h-dvh w-full max-w-[480px] flex-col px-4 pb-[max(1.5rem,env(safe-area-inset-bottom))] pt-[max(1rem,env(safe-area-inset-top))]">
+        <div className="flex flex-1 flex-col items-center justify-center gap-3">
+          <SunBigArt className="h-24 w-24" />
+          <Wordmark className="!text-[34px]" />
         </div>
-        <div className="rise flex flex-1 items-center justify-center py-6">
-          <SunBigArt className="h-44 w-44" />
-        </div>
-        <h1 className="rise-2 text-[28px] font-semibold leading-tight tracking-tight">Choose your language</h1>
-        <p className="rise-2 font-urdu mt-1 text-right text-xl text-muted" dir="rtl">
+        <h1 className="rise text-[22px] font-semibold leading-tight tracking-tight">Choose your language</h1>
+        <p className="rise font-urdu text-right text-lg text-muted" dir="rtl">
           اپنی زبان منتخب کریں
         </p>
-        <div className="rise-3 mt-6 grid grid-cols-2 gap-3">
-          <button type="button" onClick={() => onPick("en")} className="tile aspect-square text-ink" lang="en">
-            <span className="text-4xl font-semibold">Aa</span>
+        <div className="rise-2 mt-4 grid grid-cols-2 gap-3">
+          <button type="button" onClick={() => onPick("en")} className="tile h-20 flex-row gap-3 text-ink" lang="en">
+            <span className="text-2xl font-semibold">Aa</span>
             <span className="text-base font-semibold">English</span>
           </button>
-          <button type="button" onClick={() => onPick("ur")} className="tile aspect-square text-ink" lang="ur" dir="rtl">
-            <span className="font-urdu text-4xl leading-none">اب</span>
+          <button type="button" onClick={() => onPick("ur")} className="tile h-20 flex-row gap-3 text-ink" lang="ur" dir="rtl">
+            <span className="font-urdu text-2xl leading-none">اب</span>
             <span className="font-urdu text-lg font-semibold leading-normal">اردو</span>
           </button>
         </div>
@@ -222,9 +232,9 @@ export const WELCOME_TOUR: TourStep[] = [
     ur: "زبان کسی بھی وقت بدلیں۔",
   },
   {
-    target: "key",
-    en: "Optional: use your own AI key. It's never saved.",
-    ur: "اختیاری: اپنی اے آئی کی لگائیں۔ یہ محفوظ نہیں ہوتی۔",
+    target: "profile",
+    en: "Your profile: location, budget, AI key, past audits.",
+    ur: "پروفائل: مقام، بجٹ، اے آئی کی، پرانے آڈٹ۔",
   },
   {
     target: "help",
