@@ -16,6 +16,7 @@
     "@anthropic-ai/sdk": "^1.16.0",
     "@google-cloud/firestore": "^9.4.1",
     "@google/genai": "^3.6.1",
+    "leaflet": "^1.9.4",
     "lucide-react": "^1.86.0",
     "next": "16.4.6",
     "react": "19.3.0",
@@ -25,6 +26,7 @@
   },
   "devDependencies": {
     "@tailwindcss/turbopack": "4.3.3",
+    "@types/leaflet": "^1.9.12",
     "@types/node": "^24.19.4",
     "@types/react": "^19",
     "@types/react-dom": "^19",
