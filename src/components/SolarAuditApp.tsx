@@ -192,10 +192,16 @@ export function SolarAuditApp() {
   const abortRef = useRef<AbortController | null>(null);
 
   /** A roof video scan replaces earlier photo-estimated obstacles and feeds the next audit run. */
+  /** Set when the audit's roof step sent the user to record a video: come back there when done. */
+  const roofFromWizardRef = useRef(false);
   const onRoofScan = useCallback((r: RoofScanResult | null) => {
     setRoofScan(r);
     if (!r) return;
     setObstacles((prev) => [...prev.filter((o) => !o.id.startsWith("photo-")), ...r.obstacles]);
+    if (roofFromWizardRef.current) {
+      roofFromWizardRef.current = false;
+      setTab("home"); // back to the roof step, where "Run audit" is
+    }
   }, []);
 
   const stepIdx = STEPS.indexOf(step);
@@ -213,6 +219,19 @@ export function SolarAuditApp() {
   };
 
   useEffect(() => {
+    // Demo reset: open the app with ?reset=1 to forget everything this device remembers
+    // (language, tour, recent audits, parts, auto-check, map cache) and start from the splash.
+    try {
+      if (new URLSearchParams(window.location.search).get("reset") === "1") {
+        for (const store of [window.localStorage, window.sessionStorage]) {
+          for (const k of Object.keys(store)) if (k.startsWith("suraj.") || k.startsWith("solarai")) store.removeItem(k);
+        }
+        window.location.replace(window.location.pathname);
+        return;
+      }
+    } catch {
+      /* storage blocked — nothing to clear */
+    }
     const id = requestAnimationFrame(() => {
       const saved = onboardingStore.savedLang();
       if (saved) setLangState(saved);
@@ -1084,7 +1103,13 @@ export function SolarAuditApp() {
                     </button>
                   ))}
                 </div>
-                <button type="button" onClick={() => switchTab("roof")} className="mx-auto mt-4 flex items-center gap-1.5 text-xs font-medium text-muted underline-offset-4 hover:underline">
+                <button
+                  type="button"
+                  onClick={() => {
+                    roofFromWizardRef.current = true;
+                    switchTab("roof");
+                  }}
+                  className="mx-auto mt-4 flex items-center gap-1.5 text-xs font-medium text-muted underline-offset-4 hover:underline">
                   <Video className="h-3.5 w-3.5" />
                   {roofScan
                     ? t(lang, `Roof video scanned · ${roofScan.obstacles.length} found`, `چھت کی ویڈیو اسکین · ${roofScan.obstacles.length}`)
@@ -1152,6 +1177,16 @@ export function SolarAuditApp() {
                 <div className="card p-3">
                   <RoofDiagram result={roofScan} lang={lang} />
                 </div>
+                {/* Next step: feed the scan into the audit (new run, or re-run with the roof). */}
+                <button
+                  type="button"
+                  disabled={running}
+                  onClick={() => (report ? void runAudit() : go(step === "welcome" || step === "run" ? "roof" : step))}
+                  className="btn w-full"
+                >
+                  <Zap className="h-4 w-4" />
+                  {report ? t(lang, "Update audit with this roof", "اس چھت کے ساتھ آڈٹ اپڈیٹ کریں") : t(lang, "Use in audit", "آڈٹ میں شامل کریں")}
+                </button>
                 {roofScan.obstacles.length > 0 && (
                   <ul className="space-y-1.5">
                     {roofScan.obstacles.slice(0, 3).map((o) => (
