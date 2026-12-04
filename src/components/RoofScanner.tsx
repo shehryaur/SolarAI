@@ -26,14 +26,13 @@ const MAX_FRAMES = 6;
 const MAX_CAPTURED = 30;
 const CAPTURE_EVERY_MS = 1500;
 const MAX_EDGE = 1280;
-const START_DIRS = [
-  { k: "S", deg: 180, ur: "جنوب" },
-  { k: "W", deg: 270, ur: "مغرب" },
-  { k: "N", deg: 0, ur: "شمال" },
-  { k: "E", deg: 90, ur: "مشرق" },
-] as const;
+/**
+ * Uploaded videos carry no compass data and we don't ask the user: assume one clockwise turn
+ * starting south (the side panels face). In-app recording uses the real compass instead.
+ */
+const UPLOAD_START_DEG = 180;
 
-type Phase = "idle" | "recording" | "pickStart" | "working" | "error";
+type Phase = "idle" | "recording" | "working" | "error";
 
 /** Draw the current video frame to a JPEG data URL (long edge ≤ MAX_EDGE). */
 function grab(video: HTMLVideoElement): string | null {
@@ -81,7 +80,6 @@ export function RoofScanner({
   const [error, setError] = useState<string | null>(null);
   const [count, setCount] = useState(0);
   const [heading, setHeading] = useState<number | null>(null);
-  const [videoFile, setVideoFile] = useState<File | null>(null);
   const videoRef = useRef<HTMLVideoElement>(null);
   const streamRef = useRef<MediaStream | null>(null);
   const framesRef = useRef<RoofFrame[]>([]);
@@ -180,8 +178,8 @@ export function RoofScanner({
     void send(frames);
   }
 
-  /** Sample 6 frames from an uploaded clip, assuming one clockwise turn from `startDeg`. */
-  async function sampleUpload(file: File, startDeg: number) {
+  /** Sample 6 frames from an uploaded clip, assuming one clockwise turn from `startDeg` (south). */
+  async function sampleUpload(file: File, startDeg = UPLOAD_START_DEG) {
     setPhase("working");
     const url = URL.createObjectURL(file);
     try {
@@ -235,21 +233,6 @@ export function RoofScanner({
     );
   }
 
-  if (phase === "pickStart" && videoFile) {
-    return (
-      <div className="card space-y-3 text-center">
-        <p className="text-sm font-semibold">{t(lang, "Which way did the video start?", "ویڈیو کس سمت سے شروع ہوئی؟")}</p>
-        <div className="grid grid-cols-4 gap-2">
-          {START_DIRS.map((d) => (
-            <button key={d.k} type="button" onClick={() => void sampleUpload(videoFile, d.deg)} className="btn-sm h-12 bg-soft">
-              {lang === "ur" ? d.ur : d.k}
-            </button>
-          ))}
-        </div>
-      </div>
-    );
-  }
-
   if (phase === "working") {
     return (
       <div className="card flex flex-col items-center gap-3 py-10 text-center">
@@ -273,10 +256,7 @@ export function RoofScanner({
           onChange={(e) => {
             const f = e.target.files?.[0];
             e.target.value = "";
-            if (f) {
-              setVideoFile(f);
-              setPhase("pickStart");
-            }
+            if (f) void sampleUpload(f);
           }}
         />
       </label>
