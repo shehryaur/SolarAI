@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { Fraction, Kw, Kwh, Pkr, YearMonth } from "./common";
+import { Fraction, Kw, Kwh, Msg, Pkr, YearMonth } from "./common";
 
 export const Disco = z.enum([
   "IESCO",
@@ -95,3 +95,26 @@ export const BillCheck = z.object({
   issues: z.array(z.string()),
 });
 export type BillCheck = z.infer<typeof BillCheck>;
+
+/** Plain-language read-out of a bill (engine/billsummary.ts). Months are "YYYY-MM". */
+export const BillSummary = z.object({
+  month: z.string(),
+  units: z.number().nonnegative(),
+  amountPkr: z.number().nonnegative().optional(),
+  avgUnits: z.number().nonnegative(),
+  months: z.array(z.object({ month: z.string(), units: z.number().nonnegative() })).max(13),
+  highest: z.object({ month: z.string(), units: z.number().nonnegative() }),
+  lowest: z.object({ month: z.string(), units: z.number().nonnegative() }),
+  /** Summer (Jun–Aug) average ÷ winter (Dec–Feb) average, when both are known. */
+  summerToWinter: z.number().nonnegative().optional(),
+  /** Peak / off-peak split — only TOU meters print it. */
+  tou: z.object({ peakUnits: z.number().nonnegative(), offPeakUnits: z.number().nonnegative(), peakShare: z.number().min(0).max(1) }).optional(),
+  /** Unprotected slab cliff: using `unitsToCut` fewer units drops every unit to a cheaper slab. */
+  slab: z.object({ ratePkr: z.number(), lowerRatePkr: z.number().optional(), unitsToCut: z.number().int().nonnegative().optional(), savePkr: z.number().nonnegative().optional() }).optional(),
+  /** Today's evening peak window (typical NEPRA schedule by season), e.g. "18:00–22:00". */
+  peakWindow: z.string(),
+  best: Msg,
+  avoid: Msg,
+  tips: z.array(Msg).max(4),
+});
+export type BillSummary = z.infer<typeof BillSummary>;

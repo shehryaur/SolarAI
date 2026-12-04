@@ -1,6 +1,6 @@
 import { z } from "zod";
 import { Language, Msg } from "./common";
-import { Bill, BillCheck, MeterPhase } from "./bill";
+import { Bill, BillCheck, BillSummary, MeterPhase } from "./bill";
 import { ApplianceSwap, LoadProfile } from "./load";
 import { FrameMeasurement, Generator, GeoPoint, RoofType, Site, SolarResource } from "./site";
 import { Obstacle, ShadingResult } from "./shading";
@@ -138,6 +138,8 @@ export const AuditReport = z.object({
   provider: AiProvider,
   bill: Bill.optional(),
   billCheck: BillCheck.optional(),
+  /** Units, heaviest months, peak/off-peak, when to use / avoid, slab tips. */
+  billSummary: BillSummary.optional(),
   load: LoadProfile,
   swaps: z.array(ApplianceSwap),
   site: Site,

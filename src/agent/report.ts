@@ -1,5 +1,6 @@
 import type { AuditReport, Msg } from "@/contracts";
 import { fmt, KIND_LABEL, KIND_SHORT } from "@/engine/scenarios";
+import { summarizeBill } from "@/engine/billsummary";
 import { SUMMARY_MAX_EN, SUMMARY_MAX_UR } from "@/engine/verify";
 import { completeSite } from "./facts";
 import type { AuditState } from "./state";
@@ -24,6 +25,7 @@ export function assembleReport(s: AuditState, summary: Msg): Omit<AuditReport, "
     provider: s.provider,
     bill: s.bill,
     billCheck: s.billCheck,
+    billSummary: s.bill ? summarizeBill(s.bill, { hasSolar: (s.design?.pvKw ?? 0) > 0, monthIndex: Number(s.createdAt.slice(5, 7)) - 1 }) : undefined,
     load: s.load,
     swaps: s.swaps ?? [],
     site,
