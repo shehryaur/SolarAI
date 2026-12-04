@@ -1,4 +1,5 @@
 import pricesRaw from "@data/prices-snapshot.json";
+import { cleanListings } from "@/engine/marketclean";
 import {
   PriceSnapshot,
   type LookupMarket,
@@ -335,7 +336,8 @@ function scoreRelevance(listing: MarketListing, queryTokens: string[], cityLower
     if (titleLower.includes(tok)) score += 2;
   }
   if (listing.pricePkr !== undefined) score += 0.6;
-  if (cityLower && listing.location?.toLowerCase().includes(cityLower)) score += 0.5;
+  // Same-city listings first: FB city pages leak other cities (Lahore page returns many Islamabad posts).
+  if (cityLower && listing.location?.toLowerCase().includes(cityLower)) score += 2;
   return score;
 }
 
@@ -595,8 +597,20 @@ export const lookupMarket: LookupMarket = async (query, opts) => {
   ]);
 
   const sources: MarketSourceStatus[] = [fbRes.status, olxRes.status, darazRes.status];
+  // Drop other products, bundles, unpriced and implausible listings; price multi-packs per item.
+  const q = extractSpecFromTitle(trimmed);
+  const unit = snapshotItem?.unit;
+  const targetSize =
+    q.specValue === undefined
+      ? undefined
+      : unit === "per_watt"
+        ? q.specUnit === "kW" ? q.specValue * 1000 : q.specUnit === "W" ? q.specValue : undefined
+        : unit === "per_kw"
+          ? q.specUnit === "W" ? q.specValue / 1000 : q.specUnit === "kW" ? q.specValue : undefined
+          : unit === "per_kwh" && q.specUnit === "kWh" ? q.specValue : undefined;
+  const clean = (ls: MarketListing[]) => cleanListings(ls, { category, snapshot: snapshotItem, targetSize });
   const listings = rankAndMergeListings(
-    [fbRes.listings, darazRes.listings, olxRes.listings],
+    [clean(fbRes.listings), clean(darazRes.listings), clean(olxRes.listings)],
     trimmed,
     city,
   );

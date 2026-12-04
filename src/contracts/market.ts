@@ -57,6 +57,12 @@ export const MarketListing = z.object({
   /** Parsed spec if present in title/text: e.g. 585 (W), 6 (kW), 5.12 (kWh). */
   specValue: z.number().optional(),
   specUnit: z.enum(["W", "kW", "kWh", "Ah"]).optional(),
+  /** Items in the listing ("2 Canadian Solar 585W" → 2). Set by engine/marketclean. */
+  quantity: z.number().int().positive().optional(),
+  /** pricePkr ÷ quantity — the comparable price for one item. */
+  unitPricePkr: z.number().nonnegative().optional(),
+  /** 0 = unknown/generic, 1 = known brand, 2 = tier-1 brand (title-based). */
+  qualityTier: z.number().int().min(0).max(2).optional(),
 });
 export type MarketListing = z.infer<typeof MarketListing>;
 
